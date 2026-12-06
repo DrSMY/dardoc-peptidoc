@@ -7,6 +7,7 @@ const protocolMap = require("./protocol-map.js");
 const { guidePdf } = require("./guide-pdf");
 const { practiceReport } = require("./practice-report");
 const { clinicalInsights } = require("./insights");
+const mailer = require("./mailer");
 
 const SESSION_HOURS = { doctor: 24 * 14, patient: 24 * 90 };
 
@@ -1554,10 +1555,10 @@ route("GET", "/api/guide/:token", (req, res, p) => {
   json(res, 200, payload, NOINDEX);
 });
 
-// The guide as a PDF file: the patient's own copy from their link, or one the
-// doctor attaches to a message. It names the facility and carries no web
-// address, so nothing in it leads back to the link.
-function sendGuidePdf(res, patient, payload) {
+// The guide as a PDF file: the patient's own copy from their link, one the
+// doctor attaches to a message, or one emailed from the clinic's sender.
+// The guide PDF as bytes, with the file name it is sent under.
+function guidePdfFile(patient, payload) {
   const logoRow = db.prepare("SELECT mime, data FROM org_logos WHERE org_id = ?").get(patient.org_id);
   const doctorId = guideDoctorId(patient);
   const photoRow = doctorId ? db.prepare("SELECT mime, data FROM doctor_photos WHERE user_id = ?").get(doctorId) : null;
@@ -1567,6 +1568,12 @@ function sendGuidePdf(res, patient, payload) {
   });
   const who = `${patient.title ? patient.title + " " : ""}${patient.name || ""}`.trim();
   const name = `${payload.visit ? "Health plan" : "Treatment guide"} - ${who}`.replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "Treatment guide";
+  return { pdf, name: `${name}.pdf` };
+}
+
+function sendGuidePdf(res, patient, payload) {
+  const { pdf, name: fileName } = guidePdfFile(patient, payload);
+  const name = fileName.replace(/\.pdf$/, "");
   const ascii = name.replace(/[^\x20-\x7E]/g, "").trim() || "Treatment guide";
   res.writeHead(200, {
     ...NOINDEX,
@@ -1576,6 +1583,92 @@ function sendGuidePdf(res, patient, payload) {
   });
   res.end(pdf);
 }
+
+// ── emailing guides through the clinic's own Gmail sender ───────────────
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]{2,}$/;
+const emailList = (text) => [...new Set(String(text || "").split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+
+function guideEmailSettings(orgId) {
+  const o = db.prepare("SELECT care_email, guide_bcc, mail_from, mail_from_name, mail_pass_sealed FROM organizations WHERE id = ?").get(orgId) || {};
+  return {
+    careEmail: o.care_email || "", bcc: emailList(o.guide_bcc),
+    sender: o.mail_from || "", senderName: o.mail_from_name || "",
+    configured: !!(o.mail_from && o.mail_pass_sealed),
+  };
+}
+function senderOf(orgId) {
+  const o = db.prepare("SELECT mail_from, mail_from_name, mail_pass_sealed FROM organizations WHERE id = ?").get(orgId) || {};
+  const pass = o.mail_pass_sealed ? mailer.unseal(o.mail_pass_sealed) : "";
+  return o.mail_from && pass ? { user: o.mail_from, pass, from: o.mail_from, fromName: o.mail_from_name || "" } : null;
+}
+
+route("GET", "/api/org/guide-email", (req, res) => {
+  const me = requireClinician(req);
+  if (!me) return json(res, 403, NOT_CLINICIAN);
+  json(res, 200, guideEmailSettings(me.org_id));
+});
+
+// The clinic's sender (Gmail address + app password), its care address and
+// the team copied on guide emails. Super admin. A blank password keeps the
+// saved one; the password is never sent back.
+route("PUT", "/api/org/guide-email", (req, res, p, body) => {
+  const me = requireSuperadmin(req);
+  if (!me) return json(res, 403, { error: "Only the Super admin can change the clinic's email settings." });
+  const care = String(body.careEmail || "").trim().toLowerCase();
+  const bcc = emailList(body.bcc);
+  const sender = String(body.sender || "").trim().toLowerCase();
+  const senderName = String(body.senderName || "").replace(/[\r\n"]/g, "").trim().slice(0, 80);
+  const pass = String(body.password || "").replace(/\s+/g, "");
+  for (const e of [care, sender, ...bcc]) if (e && !EMAIL_RE.test(e)) return json(res, 400, { error: `"${e}" isn't a valid email address.` });
+  if (bcc.length > 10) return json(res, 400, { error: "Up to 10 team addresses can be copied." });
+  const sets = ["care_email = ?", "guide_bcc = ?", "mail_from = ?", "mail_from_name = ?"], vals = [care, bcc.join(", "), sender, senderName];
+  if (!sender) { sets.push("mail_pass_sealed = ''"); }
+  else if (pass) { sets.push("mail_pass_sealed = ?"); vals.push(mailer.seal(pass)); }
+  db.prepare(`UPDATE organizations SET ${sets.join(", ")} WHERE id = ?`).run(...vals, me.org_id);
+  json(res, 200, guideEmailSettings(me.org_id));
+});
+
+// A short test email from the clinic's sender to the person testing.
+route("POST", "/api/org/guide-email/test", async (req, res) => {
+  const me = requireSuperadmin(req);
+  if (!me) return json(res, 403, { error: "Only the Super admin can test the clinic's email." });
+  const s = senderOf(me.org_id);
+  if (!s) return json(res, 400, { error: "Save the sender address and its app password first." });
+  try {
+    await mailer.send({ ...s, to: [s.from], bcc: [], subject: "DocCare email test", text: `This is a test from DocCare, sent by ${me.name}. If you can read this, guide emails are ready to send.` });
+    json(res, 200, { ok: true, to: s.from });
+  } catch (ex) { json(res, 502, { error: ex.message }); }
+});
+
+// Emails the patient's guide as a PDF from the clinic's sender: to the
+// patient, or to the clinic's care address when they have no email. The
+// team addresses go in BCC; replies go to the doctor who sent it.
+route("POST", "/api/patients/:id/guide-email", async (req, res, p, body) => {
+  const me = requireClinician(req);
+  if (!me) return json(res, 403, NOT_CLINICIAN);
+  const patient = patientInOrg(p.id, me);
+  if (!patient) return json(res, 404, NOT_IN_ORG);
+  const settings = guideEmailSettings(me.org_id);
+  const recipient = body.recipient === "clinic" ? "clinic" : "patient";
+  const to = recipient === "clinic" ? settings.careEmail : String(patient.email || "").trim().toLowerCase();
+  if (!to) return json(res, 400, { error: recipient === "clinic" ? "No clinic care address is set. Your Super admin can add it in Settings." : "This patient has no email address on file." });
+  if (!EMAIL_RE.test(to)) return json(res, 400, { error: `"${to}" isn't a valid email address.` });
+  const subject = String(body.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+  const text = String(body.text || "").trim().slice(0, 20000);
+  if (!subject || !text) return json(res, 400, { error: "Please add a subject and a message." });
+  const sender = senderOf(me.org_id);
+  if (!sender) return json(res, 409, { error: "The clinic's email sender isn't set up yet. Your Super admin adds it in Settings → Guide emails.", unconfigured: true });
+  const payload = guidePayload(patient);
+  if (!payload) return json(res, 400, { error: "This patient has no guide to share yet." });
+  const bcc = settings.bcc.filter((e) => e !== to);
+  const replyTo = EMAIL_RE.test(String(me.email || "")) ? me.email : "";
+  const { pdf, name } = guidePdfFile(patient, payload);
+  try {
+    await mailer.send({ ...sender, fromName: sender.fromName || me.clinic || me.org_name || "", to: [to], bcc, replyTo, subject, text, attachment: { name, bytes: pdf } });
+  } catch (ex) { return json(res, 502, { error: ex.message }); }
+  db.prepare("INSERT INTO guide_emails (patient_id, user_id, recipient, to_email, bcc, from_email) VALUES (?,?,?,?,?,?)").run(patient.id, me.id, recipient, to, bcc.join(", "), sender.from);
+  json(res, 200, { ok: true, to, bcc, from: sender.from });
+});
 
 route("GET", "/api/guide/:token/pdf", (req, res, p) => {
   const found = guideLinkPatient(p.token);

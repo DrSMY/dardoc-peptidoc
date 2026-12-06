@@ -1924,11 +1924,11 @@ async function guidePdfModal(patient) {
     <p class="hint" style="margin:0 0 12px">Opens your device's share sheet with the PDF attached. Choose WhatsApp or Mail, then the patient.</p>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn ${canShare ? "btn-secondary" : "btn-accent"}" style="flex:1;min-width:170px" id="gpdf-wa" type="button">${icon("whatsapp", 18)} WhatsApp</button>
-      <button class="btn btn-secondary" style="flex:1;min-width:120px" id="gpdf-email" type="button">${icon("mail", 18)} Email</button>
+      <button class="btn btn-secondary" style="flex:1;min-width:120px" id="gpdf-email" type="button">${icon("mail", 18)} Email with PDF</button>
       <a class="btn btn-secondary" id="gpdf-dl" href="${fileUrl}" download="${esc(file.name)}">${icon("file", 18)} Download</a>
       <button class="btn btn-secondary" id="gpdf-copy" type="button">${icon("copy", 18)} Copy message</button>
     </div>
-    <p class="hint" style="margin:10px 0 0">WhatsApp and Email open the patient's chat or a new email with this message, and save the PDF to your downloads for you to attach.</p>`;
+    <p class="hint" style="margin:10px 0 0">WhatsApp opens the patient's chat with this message and saves the PDF for you to attach. Email sends it from the clinic's email with the PDF attached, to the patient or to the clinic.</p>`;
   const $ = (id) => scrim.querySelector("#" + id);
   const msg = $("gpdf-msg");
   msg.value = guidePdfMessage(patient);
@@ -1947,11 +1947,181 @@ async function guidePdfModal(patient) {
     toast("PDF saved to your downloads. Attach it in the WhatsApp chat.");
   });
   $("gpdf-email").addEventListener("click", () => {
+    // Clinicians send from the clinic's email; a view-only admin attaches the
+    // PDF to an email of their own.
+    if (canPrescribe()) { scrim.remove(); guideEmailModal(patient, file); return; }
     saveFile();
     openEmail(patient.email, guideLinkSubject(patient), msg.value);
     toast("PDF saved to your downloads. Attach it to the email.");
   });
   $("gpdf-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(msg.value); toast("Message copied"); });
+}
+
+// ── emailing the guide from the clinic's sender ──────────────────
+// Sent by DocCare from the clinic's own email (set by the Super admin), PDF
+// attached, team in BCC, replies to the doctor: to the patient, or to the
+// clinic's care address when the patient has no email. Plain wording, no
+// medication names or web links in the email itself, so it isn't mistaken
+// for spam.
+const guideEmailSettingsGet = () => api("GET", "/api/org/guide-email");
+function guideEmailSignature() {
+  const u = S.user;
+  return [[u.name, u.credentials].filter(Boolean).join(" "), u.signature, u.clinic || u.orgName || "DarDoc Healthcare"].filter(Boolean).join("\n");
+}
+function guideEmailDraft(patient, recipient) {
+  const doc = patient.noMedication ? "health plan" : "treatment guide";
+  const clinic = S.user.clinic || S.user.orgName || "DarDoc Healthcare";
+  const who = `${patient.title ? patient.title + " " : ""}${patient.name || ""}`.trim();
+  if (recipient === "clinic") {
+    return {
+      subject: `${G_cap(doc)} for ${who}, patient no. ${patient.id}`,
+      text: [
+        "Hello team,",
+        "",
+        `Please find attached the personal ${doc} for ${who}, patient no. ${patient.id}${patient.mobile ? `, mobile ${/^\+|^0/.test(String(patient.mobile)) ? patient.mobile : "+" + patient.mobile}` : ""}.`,
+        patient.email ? "Please pass it on to the patient." : "The patient has no email address on file, so please send it to them through the usual channel.",
+        "",
+        "Thank you,",
+        guideEmailSignature(),
+      ].join("\n"),
+    };
+  }
+  const first = String(patient.name || "").trim().split(/\s+/)[0] || "there";
+  return {
+    subject: `Your ${doc} from ${S.user.name || "your doctor"}, ${clinic}`,
+    text: [
+      `Dear ${patient.title ? patient.title + " " : ""}${first},`,
+      "",
+      patient.noMedication
+        ? "Thank you for your visit. Your personal health plan is attached. It sets out your daily nutrition targets, how to build your plate, and an example day of eating."
+        : "Please find attached your personal treatment guide. It explains how to take your treatment, your dosage, what to expect, food and daily habits, and when to contact us.",
+      "",
+      "If you have any questions, simply reply to this email.",
+      "",
+      "Kind regards,",
+      guideEmailSignature(),
+    ].join("\n"),
+  };
+}
+const G_cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+async function guideEmailModal(patient, file) {
+  const scrim = modal(`
+    <div class="modal-head"><h3>Email ${patient.noMedication ? "health plan" : "guide"}</h3><button class="icon-btn" data-close aria-label="Close">${icon("x", 18)}</button></div>
+    <div id="ge-body"><div class="skel" style="height:260px"></div></div>`);
+  const body = scrim.querySelector("#ge-body");
+  let st;
+  try { st = await guideEmailSettingsGet(); } catch (ex) { body.innerHTML = `<p class="err-text">${esc(ex.message)}</p>`; return; }
+  const pEmail = String(patient.email || "").trim();
+  let recipient = pEmail ? "patient" : st.careEmail ? "clinic" : "patient";
+  const opt = (key, title, sub, disabled) => `
+    <label class="ge-opt${disabled ? " off" : ""}">
+      <input type="radio" name="ge-to" value="${key}" ${recipient === key ? "checked" : ""} ${disabled ? "disabled" : ""}>
+      <span><b>${title}</b><span>${sub}</span></span>
+    </label>`;
+  const fileLine = file ? `${esc(file.name)} · ${Math.max(1, Math.round(file.size / 1024))} KB` : "The PDF is made when you send";
+  body.innerHTML = `
+    ${!st.configured ? `<div class="fm-banner" style="margin-bottom:12px">${icon("info", 18)}<div>The clinic's email sender isn't set up yet. ${isSuperadmin() ? `Add it in <a href="#/settings" data-close>Settings → Guide emails</a>.` : "Your Super admin adds it in Settings."} Meanwhile you can download the PDF and attach it to an email yourself.</div></div>` : ""}
+    <div class="field" style="margin-bottom:10px"><label>Send to</label>
+      <div class="ge-opts" role="radiogroup">
+        ${opt("patient", "The patient", pEmail ? esc(pEmail) : "No email on file", !pEmail)}
+        ${opt("clinic", `${esc(S.user.orgName || "Clinic")} care team`, st.careEmail ? esc(st.careEmail) : "Not set: your Super admin adds it in Settings", !st.careEmail)}
+      </div>
+    </div>
+    <div class="ge-meta">
+      ${st.configured ? `<div><span>From</span><b>${esc(st.senderName ? `${st.senderName} <${st.sender}>` : st.sender)}</b></div>` : ""}
+      <div><span>Replies</span><b>${esc(S.user.email || "")}</b></div>
+      <div><span>BCC</span><b>${st.bcc.length ? esc(st.bcc.join(", ")) : "No team addresses set"}</b></div>
+      <div><span>Attached</span><b>${icon("file", 14)} ${fileLine}</b></div>
+    </div>
+    <div class="field"><label for="ge-subject">Subject</label><input class="input" id="ge-subject"></div>
+    <div class="field"><label for="ge-text">Message</label><textarea class="input" id="ge-text" rows="11"></textarea></div>
+    <p class="err-text" id="ge-err" hidden role="alert"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+      <button class="btn btn-ghost" type="button" id="ge-manual">${icon("file", 16)} Download PDF &amp; open email</button>
+      <button class="btn btn-primary" type="button" id="ge-send" ${st.configured && (pEmail || st.careEmail) ? "" : "disabled"}><span class="spin"></span><span class="btn-label">${icon("send", 16)} Send</span></button>
+    </div>`;
+  const $ = (id) => scrim.querySelector("#" + id);
+  const fill = () => { const d = guideEmailDraft(patient, recipient); $("ge-subject").value = d.subject; $("ge-text").value = d.text; };
+  fill();
+  scrim.querySelectorAll('input[name="ge-to"]').forEach((r) => r.addEventListener("change", () => { recipient = r.value; fill(); }));
+  $("ge-manual").addEventListener("click", async () => {
+    try {
+      let f = file;
+      if (!f) { const res = await fetch(`/api/patients/${patient.id}/guide-pdf`); if (!res.ok) throw new Error("Couldn't make the PDF."); f = new File([await res.blob()], `${patient.noMedication ? "Health plan" : "Treatment guide"} - ${patient.name}.pdf`, { type: "application/pdf" }); }
+      const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+      openEmail(recipient === "clinic" ? st.careEmail : pEmail, $("ge-subject").value, $("ge-text").value);
+      toast("PDF saved to your downloads. Attach it to the email.");
+    } catch (ex) { toast(ex.message, "bad"); }
+  });
+  $("ge-send").addEventListener("click", async () => {
+    const btn = $("ge-send"), err = $("ge-err");
+    err.hidden = true; btn.disabled = true; btn.classList.add("loading");
+    try {
+      const r = await api("POST", `/api/patients/${patient.id}/guide-email`, { recipient, subject: $("ge-subject").value, text: $("ge-text").value });
+      scrim.remove();
+      toast(`Sent to ${r.to}${r.bcc.length ? `, team copied` : ""}`);
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false;
+      btn.disabled = false; btn.classList.remove("loading");
+    }
+  });
+}
+
+function guideEmailSettingsHTML() {
+  return `<div class="card card-pad" id="gs-card">
+    <div class="card-title">${icon("mail", 19)} Guide emails</div>
+    <p class="hint" style="margin:-6px 0 14px">For every guide emailed from DocCare at <b>${esc(S.user.orgName || "your clinic")}</b>. Guides go out from the clinic's own Gmail; replies go to the doctor who sent them.</p>
+    <form id="gs-form">
+      <div class="field"><label for="gs-from">Sending Gmail address</label><input class="input" id="gs-from" type="email" autocomplete="off" placeholder="dardoc.care.team@gmail.com"></div>
+      <div class="field"><label for="gs-pass">Gmail app password</label><input class="input" id="gs-pass" type="password" autocomplete="new-password" placeholder="16 letters from Google">
+        <span class="hint" id="gs-pass-hint">Made in the Gmail account under Google Account → Security → App passwords (needs 2-Step Verification). Stored encrypted.</span></div>
+      <div class="field"><label for="gs-name">Sender name</label><input class="input" id="gs-name" placeholder="DarDoc Healthcare"></div>
+      <div class="field"><label for="gs-care">Clinic care address</label><input class="input" id="gs-care" type="email" placeholder="care@dardoc.com">
+        <span class="hint">Used when a patient has no email: the guide goes here instead, for the team to pass on.</span></div>
+      <div class="field"><label for="gs-bcc">Team copied (BCC)</label><textarea class="input" id="gs-bcc" rows="3" placeholder="one@dardoc.com, two@dardoc.com, three@dardoc.com"></textarea>
+        <span class="hint">Every guide email is copied to these addresses. Patients don't see them.</span></div>
+      <p class="err-text" id="gs-err" hidden role="alert"></p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-secondary" type="button" id="gs-test"><span class="spin"></span><span class="btn-label">${icon("send", 16)} Send a test email</span></button>
+      </div>
+    </form>
+  </div>`;
+}
+async function wireGuideEmailSettings() {
+  const form = document.getElementById("gs-form");
+  if (!form) return;
+  const show = (st) => {
+    document.getElementById("gs-from").value = st.sender || "";
+    document.getElementById("gs-name").value = st.senderName || "";
+    document.getElementById("gs-care").value = st.careEmail || "";
+    document.getElementById("gs-bcc").value = (st.bcc || []).join(", ");
+    document.getElementById("gs-pass").value = "";
+    document.getElementById("gs-pass").placeholder = st.configured ? "Saved. Type a new one to replace it" : "16 letters from Google";
+  };
+  try { show(await guideEmailSettingsGet()); } catch { /* the form still saves */ }
+  document.getElementById("gs-test").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, err = document.getElementById("gs-err");
+    err.hidden = true; btn.disabled = true; btn.classList.add("loading");
+    try { const r = await api("POST", "/api/org/guide-email/test", {}); toast(`Test email sent to ${r.to}`); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    btn.disabled = false; btn.classList.remove("loading");
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("gs-err");
+    err.hidden = true;
+    try {
+      const r = await api("PUT", "/api/org/guide-email", {
+        sender: document.getElementById("gs-from").value, senderName: document.getElementById("gs-name").value,
+        password: document.getElementById("gs-pass").value,
+        careEmail: document.getElementById("gs-care").value, bcc: document.getElementById("gs-bcc").value,
+      });
+      show(r);
+      toast(r.configured ? "Email settings saved" : "Saved. Add the app password to start sending.");
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
 }
 
 // ── dedicated refill link ────────────────────────────────────────
@@ -6630,6 +6800,7 @@ function viewSettings() {
     <p class="hint" style="margin:-6px 0 14px">The logo for <b>${esc(u.orgName || "your clinic")}</b>, shown on the patient guides you send.</p>
     ${logoUploaderHTML()}
   </div>` : ""}
+  ${isSuperadmin() ? guideEmailSettingsHTML() : ""}
   <div class="card card-pad">
     <div class="card-title">${icon("key", 19)} Change password</div>
     <form id="pw-form">
@@ -6643,6 +6814,7 @@ function viewSettings() {
 
   const logoCard = document.getElementById("lg-card");
   if (logoCard) wireLogoUploader(logoCard, u.orgId, u.logoUrl, rememberOwnLogo(u.orgId));
+  wireGuideEmailSettings();
 
   const sigPreview = () => {
     document.getElementById("sg-preview").textContent = signatureBlock({

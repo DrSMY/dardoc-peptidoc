@@ -244,6 +244,25 @@ addColumn("wizard_drafts", "mobile", "TEXT DEFAULT ''");
 addColumn("organizations", "logo_version", "INTEGER NOT NULL DEFAULT 0");
 // The practice's public website, printed on the cover of the guide PDF.
 addColumn("organizations", "website", "TEXT DEFAULT ''");
+// Emailing guides: the clinic's own care address (for patients with no
+// email on file) and the team addresses copied (BCC) on every guide email.
+addColumn("organizations", "care_email", "TEXT DEFAULT ''");
+addColumn("organizations", "guide_bcc", "TEXT DEFAULT ''");
+// The clinic's own Gmail sender for guide emails; the app password is sealed.
+addColumn("organizations", "mail_from", "TEXT DEFAULT ''");
+addColumn("organizations", "mail_from_name", "TEXT DEFAULT ''");
+addColumn("organizations", "mail_pass_sealed", "TEXT DEFAULT ''");
+db.exec(`
+CREATE TABLE IF NOT EXISTS guide_emails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id INTEGER NOT NULL REFERENCES patients(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  recipient TEXT NOT NULL,
+  to_email TEXT NOT NULL,
+  bcc TEXT NOT NULL DEFAULT '',
+  from_email TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS org_logos (
   org_id INTEGER PRIMARY KEY REFERENCES organizations(id),

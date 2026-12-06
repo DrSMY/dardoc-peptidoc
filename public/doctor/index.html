@@ -273,6 +273,21 @@
     .ins-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .ins-fact-val { font-size: 19px; }
   }
+  /* emailing a guide: who it goes to, and what goes with it */
+  .btn .btn-label { display: inline-flex; align-items: center; gap: 6px; }
+  .ge-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 520px) { .ge-opts { grid-template-columns: 1fr; } }
+  .ge-opt { display: flex; gap: 10px; align-items: flex-start; padding: 11px 12px; border: 1.5px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); cursor: pointer; min-width: 0; }
+  .ge-opt input { margin-top: 3px; accent-color: var(--brand); flex-shrink: 0; }
+  .ge-opt > span { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+  .ge-opt > span > span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .ge-opt:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+  .ge-opt:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ge-opt.off { opacity: .55; cursor: not-allowed; }
+  .ge-meta { display: grid; gap: 4px; padding: 10px 12px; margin-bottom: 14px; background: var(--bg); border-radius: var(--r-md); font-size: 13px; }
+  .ge-meta > div { display: flex; gap: 10px; min-width: 0; }
+  .ge-meta span { flex: 0 0 64px; color: var(--muted); }
+  .ge-meta b { font-weight: 600; overflow-wrap: anywhere; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
   /* a wide table or long title must not stretch its column past the screen */
   .two-col > * { min-width: 0; }
   .card-title-split { justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
@@ -412,6 +427,6 @@
 <script src="/shared.js?v=docare83"></script>
 <script src="/patient-guides.js?v=docare25"></script>
 <script src="/guide.js?v=docare83"></script>
-<script src="/doctor/app.js?v=docare83"></script>
+<script src="/doctor/app.js?v=docare84"></script>
 </body>
 </html>
