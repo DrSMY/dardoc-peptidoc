@@ -125,6 +125,7 @@ function navForUser() {
 }
 
 function renderShell() {
+  loadMessageTemplates();
   document.title = "Doctor Dashboard — DocCare";
   app.innerHTML = `
   <div class="mobile-bar">
@@ -381,18 +382,14 @@ function paintRefillDue(rows) {
 // The message for one row: a refill request link when the patient has a
 // program and this user may create one, otherwise a plain reminder.
 async function refillDueMessage(r) {
-  const clinic = S.user.clinic || S.user.orgName || "";
-  const subject = r.kind === "followup" ? `Time for your follow-up${clinic ? ` — ${clinic}` : ""}` : `Time for your refill${clinic ? ` — ${clinic}` : ""}`;
-  const person = { name: r.patient_name, title: r.title };
+  const person = { name: r.patient_name, title: r.title, mobile: r.mobile, email: r.email, id: r.patient_id };
   if (r.kind === "refill" && canPrescribe()) {
     try {
       const link = await api("POST", `/api/patients/${r.patient_id}/refill-link`, {});
-      return { subject, text: refillLinkMessage(person, `${location.origin}/r/${link.token}`) };
+      return draftFor("refill_link", person, { refill_link: `${location.origin}/r/${link.token}` });
     } catch { /* fall through to the plain reminder */ }
   }
-  const firstName = String(r.patient_name || "").trim().split(/\s+/)[0] || "there";
-  const ask = r.kind === "followup" ? "It's time for your follow-up." : "Looks like you're due for your next refill.";
-  return { subject, text: `Hi ${r.title ? r.title + " " : ""}${firstName},\n\n${ask} Please reply to this message and we'll arrange it for you.\n\n${signatureBlock(S.user)}` };
+  return draftFor(r.kind === "followup" ? "followup_reminder" : "refill_reminder", person);
 }
 
 function wireRefillDue(rows) {
@@ -1736,55 +1733,49 @@ function wireFileEditing(scope, { p, plans, doses, checkins, refillRequests, vis
 // the same tap-to-expand sections the doctor sees, and can be reopened until
 // it expires. Sending again reuses the same link, so the patient's earlier
 // message keeps working.
+// ── message drafts ───────────────────────────────────────────────
+// Every message DocCare writes comes from a draft: the clinic's own wording
+// (Settings → Message drafts) or the app's default (public/message-templates.js).
+S.messageTemplates = {};
+async function loadMessageTemplates() {
+  try { S.messageTemplates = await api("GET", "/api/message-templates"); } catch { /* defaults are used */ }
+}
+function senderVars() {
+  const u = S.user || {};
+  return { doctor_name: u.name || "", signature: signatureBlock(u), clinic: u.clinic || u.orgName || "DarDoc Healthcare" };
+}
+// What a draft can say about a patient.
+function personVars(patient) {
+  const p = patient || {};
+  const title = p.title ? p.title + " " : "";
+  const first = String(p.name || "").trim().split(/\s+/)[0] || "there";
+  const mobile = String(p.mobile || "").trim();
+  return {
+    name: `${title}${first}`, first_name: first, full_name: `${title}${p.name || "there"}`,
+    mobile: mobile ? (/^\+|^0/.test(mobile) ? mobile : "+" + mobile) : "",
+    patient_no: p.id ? String(p.id) : "", patient_email: String(p.email || "").trim(),
+    document: p.noMedication ? "health plan" : "treatment guide",
+    safety_examples: isMalePatient(p) ? "certain medical conditions" : "pregnancy or certain medical conditions",
+  };
+}
+function messageDraft(key) {
+  const def = MESSAGE_TEMPLATES.find((t) => t.key === key);
+  const own = S.messageTemplates && S.messageTemplates[key];
+  return { subject: own ? own.subject : (def.subject || ""), body: own ? own.body : def.body };
+}
+// { subject, text } for one draft, filled in for this patient.
+function draftFor(key, patient, extra) {
+  const vars = { ...senderVars(), ...personVars(patient), ...(extra || {}) };
+  const d = messageDraft(key);
+  return { subject: fillMessage(d.subject, vars), text: fillMessage(d.body, vars) };
+}
+
 function guideLinkSubject(patient) {
-  const clinic = S.user.clinic || S.user.orgName || "";
-  return `${patient.noMedication ? "Your personal health plan" : "Your personal treatment guide"}${clinic ? ` — ${clinic}` : ""}`;
+  return draftFor(patient.noMedication ? "plan_link" : "guide_link", patient).subject;
 }
 
 function guideLinkMessage(patient, url) {
-  const firstName = String(patient.name || "").trim().split(/\s+/)[0] || "there";
-  const u = S.user;
-  // The sender signs it, exactly as set in Settings → Your signature; a
-  // line the doctor hasn't filled in is simply left out.
-  const signature = [
-    [u.name, u.credentials].filter(Boolean).join(" "),
-    u.signature,
-    u.clinic || u.orgName || "DarDoc Healthcare",
-  ].filter(Boolean);
-  if (patient.noMedication) {
-    return [
-      "🩺 *PERSONAL HEALTH PLAN*",
-      "",
-      `Dear ${patient.title ? patient.title + " " : ""}${firstName},`,
-      "",
-      "Thank you for your visit. Your personal plan is ready, built around your goals.",
-      "It includes your daily protein and nutrition targets, how to build your plate, an example day of eating, and how medication could help if you need it later.",
-      "",
-      "Tap the link to open it:",
-      "",
-      url,
-      "",
-      "",
-      ...signature,
-    ].join("\n");
-  }
-  return [
-    "🩺 *PERSONAL TREATMENT GUIDE*",
-    "",
-    "👋 *WELCOME TO YOUR TREATMENT JOURNEY*",
-    `Dear ${patient.title ? patient.title + " " : ""}${firstName},`,
-    "",
-    "Welcome to your treatment journey.",
-    "Our goal is sustainable results while protecting your health, preserving muscle, improving nutrition, and building habits that can continue long term.",
-    "We're here to support you throughout your treatment — with messages, follow-ups, refills, and personalised guidance whenever you need them.",
-    "",
-    "Tap the link to open it — you can expand each section to see how to take your medication, what to expect, side effects and when to contact us:",
-    "",
-    url,
-    "",
-    "",
-    ...signature,
-  ].join("\n");
+  return draftFor(patient.noMedication ? "plan_link" : "guide_link", patient, { guide_link: url }).text;
 }
 
 async function guideLinkModal(patient) {
@@ -1857,42 +1848,7 @@ async function guideLinkModal(patient) {
 // one step; otherwise WhatsApp or email opens with the message ready and the
 // PDF is saved for the doctor to attach.
 function guidePdfMessage(patient) {
-  const firstName = String(patient.name || "").trim().split(/\s+/)[0] || "there";
-  const u = S.user;
-  const signature = [
-    [u.name, u.credentials].filter(Boolean).join(" "),
-    u.signature,
-    u.clinic || u.orgName || "DarDoc Healthcare",
-  ].filter(Boolean);
-  const dear = `Dear ${patient.title ? patient.title + " " : ""}${firstName},`;
-  if (patient.noMedication) {
-    return [
-      "🩺 *PERSONAL HEALTH PLAN*",
-      "",
-      dear,
-      "",
-      "Thank you for your visit. Your personal plan is ready, built around your goals.",
-      "It's attached as a PDF. It includes your daily protein and nutrition targets, how to build your plate, an example day of eating, and how medication could help if you need it later.",
-      "",
-      "",
-      ...signature,
-    ].join("\n");
-  }
-  return [
-    "🩺 *PERSONAL TREATMENT GUIDE*",
-    "",
-    "👋 *WELCOME TO YOUR TREATMENT JOURNEY*",
-    dear,
-    "",
-    "Welcome to your treatment journey.",
-    "Our goal is sustainable results while protecting your health, preserving muscle, improving nutrition, and building habits that can continue long term.",
-    "We're here to support you throughout your treatment — with messages, follow-ups, refills, and personalised guidance whenever you need them.",
-    "",
-    "Your personal treatment guide is attached as a PDF. It covers how to take your medication, what to expect, food and daily habits, side effects and when to contact us, and your follow-up.",
-    "",
-    "",
-    ...signature,
-  ].join("\n");
+  return draftFor(patient.noMedication ? "plan_pdf" : "guide_pdf", patient).text;
 }
 
 async function guidePdfModal(patient) {
@@ -1964,46 +1920,9 @@ async function guidePdfModal(patient) {
 // medication names or web links in the email itself, so it isn't mistaken
 // for spam.
 const guideEmailSettingsGet = () => api("GET", "/api/org/guide-email");
-function guideEmailSignature() {
-  const u = S.user;
-  return [[u.name, u.credentials].filter(Boolean).join(" "), u.signature, u.clinic || u.orgName || "DarDoc Healthcare"].filter(Boolean).join("\n");
-}
 function guideEmailDraft(patient, recipient) {
-  const doc = patient.noMedication ? "health plan" : "treatment guide";
-  const clinic = S.user.clinic || S.user.orgName || "DarDoc Healthcare";
-  const who = `${patient.title ? patient.title + " " : ""}${patient.name || ""}`.trim();
-  if (recipient === "clinic") {
-    return {
-      subject: `${G_cap(doc)} for ${who}, patient no. ${patient.id}`,
-      text: [
-        "Hello team,",
-        "",
-        `Please find attached the personal ${doc} for ${who}, patient no. ${patient.id}${patient.mobile ? `, mobile ${/^\+|^0/.test(String(patient.mobile)) ? patient.mobile : "+" + patient.mobile}` : ""}.`,
-        patient.email ? "Please pass it on to the patient." : "The patient has no email address on file, so please send it to them through the usual channel.",
-        "",
-        "Thank you,",
-        guideEmailSignature(),
-      ].join("\n"),
-    };
-  }
-  const first = String(patient.name || "").trim().split(/\s+/)[0] || "there";
-  return {
-    subject: `Your ${doc} from ${S.user.name || "your doctor"}, ${clinic}`,
-    text: [
-      `Dear ${patient.title ? patient.title + " " : ""}${first},`,
-      "",
-      patient.noMedication
-        ? "Thank you for your visit. Your personal health plan is attached. It sets out your daily nutrition targets, how to build your plate, and an example day of eating."
-        : "Please find attached your personal treatment guide. It explains how to take your treatment, your dosage, what to expect, food and daily habits, and when to contact us.",
-      "",
-      "If you have any questions, simply reply to this email.",
-      "",
-      "Kind regards,",
-      guideEmailSignature(),
-    ].join("\n"),
-  };
+  return draftFor(recipient === "clinic" ? "email_clinic" : patient.noMedication ? "email_patient_plan" : "email_patient_guide", patient);
 }
-const G_cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 async function guideEmailModal(patient, file) {
   const scrim = modal(`
@@ -2068,6 +1987,99 @@ async function guideEmailModal(patient, file) {
   });
 }
 
+// ── Settings → Message drafts (Super admin) ─────────────────────
+// Every message the app writes, in the clinic's own words. Fill-ins in
+// {{double braces}} are replaced for each patient; [[…]] drops out when a
+// fill-in inside it is empty.
+const DRAFT_SAMPLE = {
+  patient: { id: 1281, title: "Mr", name: "Test Patient", mobile: "971500000000", email: "test.patient@example.com", gender: "Male" },
+  extra: { guide_link: "https://…/g/abc123", refill_link: "https://…/r/abc123", form_link: "https://…/f/abc123", portal_link: "https://…/portal", pin: "123456", medications: "Wegovy 0.25mg" },
+};
+function messageDraftsHTML() {
+  return `<div class="card card-pad" id="md-card">
+    <div class="card-title">${icon("message", 19)} Message drafts</div>
+    <p class="hint" style="margin:-6px 0 14px">The wording of every message DocCare prepares: guide links, PDFs, guide emails, refill and follow-up reminders, patient forms and portal access. Change one here and everyone at <b>${esc(S.user.orgName || "your clinic")}</b> uses your version.</p>
+    <div id="md-list"></div>
+  </div>`;
+}
+function wireMessageDrafts() {
+  const list = document.getElementById("md-list");
+  if (!list) return;
+  const paint = () => {
+    const groups = [...new Set(MESSAGE_TEMPLATES.map((t) => t.group))];
+    list.innerHTML = groups.map((g) => `
+      <div class="md-group">${esc(g)}</div>
+      ${MESSAGE_TEMPLATES.filter((t) => t.group === g).map((t) => {
+        const own = S.messageTemplates[t.key];
+        return `<button type="button" class="md-row" data-md="${t.key}">
+          <span><b>${esc(t.label)}</b><span>${esc(t.use)}</span></span>
+          ${own ? `<span class="badge badge-green">Edited</span>` : ""}
+          ${icon("chevR", 16)}
+        </button>`;
+      }).join("")}`).join("");
+    list.querySelectorAll("[data-md]").forEach((b) => b.addEventListener("click", () => messageDraftModal(b.dataset.md, paint)));
+  };
+  loadMessageTemplates().then(paint);
+  paint();
+}
+function messageDraftModal(key, onChange) {
+  const def = MESSAGE_TEMPLATES.find((t) => t.key === key);
+  const cur = messageDraft(key);
+  const own = S.messageTemplates[key];
+  const scrim = modal(`
+    <div class="modal-head"><h3>${esc(def.label)}</h3><button class="icon-btn" data-close aria-label="Close">${icon("x", 18)}</button></div>
+    <p class="hint" style="margin:-8px 0 12px">${esc(def.use)}${own ? ` Edited${own.updatedBy ? ` by ${esc(own.updatedBy)}` : ""} ${esc(fmtDate(own.updatedAt))}.` : " Using the app's wording."}</p>
+    ${def.subject ? `<div class="field"><label for="md-subject">Email subject</label><input class="input" id="md-subject"></div>` : ""}
+    <div class="field"><label for="md-body">Message</label><textarea class="input md-body" id="md-body" rows="12"></textarea></div>
+    <div class="md-fields"><span class="hint">Insert:</span>${def.fields.map((f) => `<button type="button" class="md-chip" data-ins="${f}" title="${esc(MESSAGE_FIELDS[f] || "")}">{{${f}}}</button>`).join("")}</div>
+    <p class="hint" style="margin:4px 0 12px">Text in [[double square brackets]] is left out when a fill-in inside it is empty, e.g. [[ — {{clinic}}]].</p>
+    <p class="err-text" id="md-warn" hidden></p>
+    <div class="md-preview-head">Preview <span class="hint">with a sample patient</span></div>
+    <div class="md-preview" id="md-preview"></div>
+    <p class="err-text" id="md-err" hidden role="alert"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px">
+      <button class="btn btn-ghost" type="button" id="md-reset" ${own ? "" : "disabled"}>Reset to default</button>
+      <button class="btn btn-secondary" type="button" data-close>Cancel</button>
+      <button class="btn btn-primary" type="button" id="md-save">Save</button>
+    </div>`);
+  const $ = (id) => scrim.querySelector("#" + id);
+  const subject = $("md-subject"), body = $("md-body");
+  if (subject) subject.value = cur.subject;
+  body.value = cur.body;
+  let last = body;
+  [subject, body].filter(Boolean).forEach((el) => el.addEventListener("focus", () => { last = el; }));
+  const preview = () => {
+    const vars = { ...senderVars(), ...personVars(DRAFT_SAMPLE.patient), ...DRAFT_SAMPLE.extra };
+    const sub = subject ? fillMessage(subject.value, vars) : "";
+    $("md-preview").innerHTML = `${sub ? `<div class="md-preview-sub">${esc(sub)}</div>` : ""}<div>${esc(fillMessage(body.value, vars))}</div>`;
+    const bad = unknownFields(`${subject ? subject.value : ""}\n${body.value}`);
+    $("md-warn").hidden = !bad.length;
+    $("md-warn").textContent = bad.length ? `Not a known fill-in: ${bad.map((b) => `{{${b}}}`).join(", ")}. It will be sent exactly as typed.` : "";
+  };
+  [subject, body].filter(Boolean).forEach((el) => el.addEventListener("input", preview));
+  preview();
+  scrim.querySelectorAll("[data-ins]").forEach((b) => b.addEventListener("click", () => {
+    const el = last, t = `{{${b.dataset.ins}}}`;
+    const a = el.selectionStart ?? el.value.length, z = el.selectionEnd ?? a;
+    el.value = el.value.slice(0, a) + t + el.value.slice(z);
+    el.focus();
+    el.setSelectionRange(a + t.length, a + t.length);
+    preview();
+  }));
+  const done = (r, msg) => { S.messageTemplates = r; scrim.remove(); onChange(); toast(msg); };
+  $("md-save").addEventListener("click", async () => {
+    const err = $("md-err");
+    err.hidden = true;
+    try { done(await api("PUT", "/api/message-templates", { key, subject: subject ? subject.value : "", body: body.value }), "Draft saved"); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
+  $("md-reset").addEventListener("click", async () => {
+    if (!confirm("Go back to the app's original wording for this message?")) return;
+    try { done(await api("POST", "/api/message-templates/reset", { key }), "Back to the default wording"); }
+    catch (ex) { toast(ex.message, "bad"); }
+  });
+}
+
 function guideEmailSettingsHTML() {
   return `<div class="card card-pad" id="gs-card">
     <div class="card-title">${icon("mail", 19)} Guide emails</div>
@@ -2129,23 +2141,7 @@ async function wireGuideEmailSettings() {
 // refill?") so the patient lands straight on the request form, not the
 // whole treatment guide.
 function refillLinkMessage(patient, url) {
-  const firstName = String(patient.name || "").trim().split(/\s+/)[0] || "there";
-  const u = S.user;
-  const signature = [
-    [u.name, u.credentials].filter(Boolean).join(" "),
-    u.signature,
-    u.clinic || u.orgName || "DarDoc Healthcare",
-  ].filter(Boolean);
-  return [
-    `Hi ${patient.title ? patient.title + " " : ""}${firstName},`,
-    "",
-    "Looks like you're due for your next refill. Tap the link below to let me know how you're doing and your dose preference — I'll review it and confirm:",
-    "",
-    url,
-    "",
-    "",
-    ...signature,
-  ].join("\n");
+  return draftFor("refill_link", patient, { refill_link: url }).text;
 }
 
 async function refillLinkModal(patient) {
@@ -2296,7 +2292,8 @@ async function sharePinModal(p) {
   scrim.querySelector("#gen-pin").addEventListener("click", async () => {
     const { pin } = await api("POST", `/api/patients/${p.id}/pin`);
     const link = `${location.origin}/portal`;
-    const waText = `Hello ${p.title ? p.title + " " : ""}${p.name}, here is your access to your personal treatment portal:\n\n🔗 ${link}\n📱 Mobile: +${p.mobile}\n🔑 PIN: ${pin}\n\nYou can view your guide, log your doses and report how you feel — I'll be following your progress.\n\n— ${S.user.name}, ${S.user.clinic || S.user.orgName || "DarDoc Healthcare"}`;
+    const access = draftFor("portal_access", p, { portal_link: link, pin });
+    const waText = access.text;
     scrim.querySelector("#pin-zone").innerHTML = `
       <div class="pin-display">${pin}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2306,10 +2303,7 @@ async function sharePinModal(p) {
       </div>
       <p class="hint" style="margin-top:10px">This PIN is shown once. Generating another one invalidates it.</p>`;
     scrim.querySelector("#pin-wa").addEventListener("click", () => window.open(waLink(p.mobile, waText), "_blank"));
-    scrim.querySelector("#pin-email").addEventListener("click", () => {
-      const clinic = S.user.clinic || S.user.orgName || "";
-      openEmail(p.email, `Your patient portal access${clinic ? ` — ${clinic}` : ""}`, waText);
-    });
+    scrim.querySelector("#pin-email").addEventListener("click", () => openEmail(p.email, access.subject, waText));
     scrim.querySelector("#pin-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(waText); toast("Message copied"); });
   });
 }
@@ -2671,36 +2665,9 @@ function refillRecordText(p, plans, refillRequests) {
 const medNames = (meds) => meds.map((m) => `${m.medication}${m.dose ? " " + m.dose : ""}`).join(", ");
 
 function patientFormMessage(patient, reason, meds, url) {
-  const firstName = String(patient.name || "").trim().split(/\s+/)[0] || "there";
-  const u = S.user;
-  const signature = [
-    [u.name, u.credentials].filter(Boolean).join(" "),
-    u.signature,
-    u.clinic || u.orgName || "DarDoc Healthcare",
-  ].filter(Boolean);
-  const opening = reason === "purchased"
-    ? `You recently purchased *${medNames(meds)}*. Since you haven't had a consultation yet, we need some information from you to complete your file and make sure your delivery and medication follow-up are done properly.`
-    : `We're sorry you weren't able to join your consultation.${meds.length ? ` You chose *${medNames(meds)}*.` : ""} So that your doctor can still review your health and look after you properly, we need some information from you.`;
-  return [
-    "🩺 *COMPLETE YOUR DETAILS*",
-    "",
-    `Dear ${patient.title ? patient.title + " " : ""}${firstName},`,
-    "",
-    opening,
-    "",
-    `It takes about 3 minutes, and each question explains why we ask it. Some answers, such as ${isMalePatient(patient) ? "" : "pregnancy or "}certain medical conditions, affect whether a medication is safe for you, so please complete this before starting any medication.`,
-    "",
-    "Tap the link to confirm what we already have and add the rest:",
-    "",
-    url,
-    "",
-    "Your doctor will review your answers and contact you if anything needs discussing.",
-    "",
-    "",
-    ...signature,
-  ].join("\n");
+  return draftFor(reason === "purchased" ? "form_purchased" : "form_missed", patient, { medications: medNames(meds || []), form_link: url }).text;
 }
-const patientFormSubject = () => `Please complete your details — ${S.user.clinic || S.user.orgName || "your clinic"}`;
+const patientFormSubject = (reason) => draftFor(reason === "purchased" ? "form_purchased" : "form_missed", {}).subject;
 const patientFormUrl = (token) => `${location.origin}/f/${token}`;
 
 // The dose choices on offer for one library medication.
@@ -2848,7 +2815,7 @@ function patientFormModal(channel) {
       window.open(waLink(person.mobile, msg.value), "_blank");
       handOver();
     });
-    $("fm-mail").addEventListener("click", () => { openEmail(person.email, patientFormSubject(), msg.value); handOver(); });
+    $("fm-mail").addEventListener("click", () => { openEmail(person.email, patientFormSubject(form.reason), msg.value); handOver(); });
     $("fm-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(msg.value); toast("Message copied"); handOver(); });
     $("fm-copylink").addEventListener("click", async () => { await navigator.clipboard.writeText(url); toast("Link copied"); });
     $("fm-done").addEventListener("click", async () => {
@@ -2968,7 +2935,7 @@ function wirePatientForms(pf) {
   }));
   box.querySelectorAll("[data-form-mail]").forEach((b) => b.addEventListener("click", () => {
     const f = pf.waiting[Number(b.dataset.formMail)];
-    openEmail(f.email, patientFormSubject(), textFor(f));
+    openEmail(f.email, patientFormSubject(f.reason), textFor(f));
     extend(f);
   }));
   box.querySelectorAll("[data-form-cancel]").forEach((b) => b.addEventListener("click", async () => {
@@ -3743,8 +3710,7 @@ function activityDetailModal(current, onSave) {
 
 // ── missed-appointment quick message — for a patient who isn't present ──
 function missedAppointmentText(patient, doctorName) {
-  const name = `${patient.title ? patient.title + " " : ""}${patient.name || "there"}`;
-  return `Hello ${name}, we noticed you weren't able to make it to your appointment with ${doctorName} today. No worries — let's find a time that works better for you.\n\nJust reply here or message us to reschedule, and we'll get you booked in.\n\n— ${doctorName}`;
+  return draftFor("missed_appointment", patient, { doctor_name: doctorName }).text;
 }
 
 function wizStepIntake() {
@@ -6052,18 +6018,11 @@ function wizStepReview() {
 
 function publishedModal(patientId, w, pin) {
   const link = `${location.origin}/portal`;
-  const name = `${w.patient.title ? w.patient.title + " " : ""}${w.patient.name}`;
-  const companyName = S.user.clinic || S.user.orgName || "DarDoc Healthcare";
   const hasProgram = w.cart.length > 0;
-  const emailSubject = hasProgram ? `Your personal treatment guide — ${companyName}` : `Your personal health plan — ${companyName}`;
   const medSummary = w.cart.length > 1 ? `${w.cart.length} programs` : hasProgram ? `${w.cart[0].medication}${w.cart[0].dose ? " " + w.cart[0].dose : ""}` : "";
-  const waText = hasProgram
-    ? (pin
-      ? `Hello ${name}, your personal treatment guide for ${medSummary} is ready! 🎉\n\n🔗 Your portal: ${link}\n📱 Mobile: +${w.patient.mobile}\n🔑 PIN: ${pin}\n\nView your guide, log your doses, and check in regularly — I'll be following your progress.\n\n— ${S.user.name}, ${companyName}`
-      : `Hello ${name}, your updated treatment guide for ${medSummary} is ready in your portal:\n\n🔗 ${link}\n\nSign in with your mobile number and your existing PIN (ask me for a new one if needed).\n\n— ${S.user.name}, ${companyName}`)
-    : (pin
-      ? `Hello ${name}, thank you for your visit today. Your personal health plan is ready in your portal:\n\n🔗 Your portal: ${link}\n📱 Mobile: +${w.patient.mobile}\n🔑 PIN: ${pin}\n\nWe'll be in touch ahead of your next follow-up.\n\n— ${S.user.name}, ${companyName}`
-      : `Hello ${name}, thank you for your visit today. Your personal health plan is ready in your portal:\n\n🔗 ${link}\n\nSign in with your mobile number and your existing PIN (ask me for a new one if needed).\n\n— ${S.user.name}, ${companyName}`);
+  const published = draftFor(`${hasProgram ? "published_guide" : "published_plan"}_${pin ? "new" : "update"}`, w.patient, { portal_link: link, pin: pin || "", medications: medSummary });
+  const emailSubject = published.subject;
+  const waText = published.text;
   const scrim = modal(`
     <div style="text-align:center;padding:6px 0 2px">
       <div style="width:60px;height:60px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;margin:0 auto 14px">${icon("checkCircle", 30)}</div>
@@ -6777,7 +6736,7 @@ function viewSettings() {
   const u = S.user;
   view().innerHTML = `
   <div class="page-head"><div><h1>Settings</h1><div class="sub">Your signature, account &amp; security</div></div></div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;align-items:start;max-width:1000px">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:18px;align-items:start;max-width:1000px">
   <div class="card card-pad">
     <div class="card-title">${icon("edit", 19)} Your signature</div>
     <p class="hint" style="margin:-6px 0 14px">Signs every clinical record, patient guide and message you write. You are signed in as <b>${esc(ROLE_LABEL[u.role] || u.role)}</b>.</p>
@@ -6801,6 +6760,7 @@ function viewSettings() {
     ${logoUploaderHTML()}
   </div>` : ""}
   ${isSuperadmin() ? guideEmailSettingsHTML() : ""}
+  ${isSuperadmin() ? messageDraftsHTML() : ""}
   <div class="card card-pad">
     <div class="card-title">${icon("key", 19)} Change password</div>
     <form id="pw-form">
@@ -6815,6 +6775,7 @@ function viewSettings() {
   const logoCard = document.getElementById("lg-card");
   if (logoCard) wireLogoUploader(logoCard, u.orgId, u.logoUrl, rememberOwnLogo(u.orgId));
   wireGuideEmailSettings();
+  wireMessageDrafts();
 
   const sigPreview = () => {
     document.getElementById("sg-preview").textContent = signatureBlock({

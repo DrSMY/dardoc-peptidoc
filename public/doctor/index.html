@@ -38,7 +38,7 @@
   .sb-user .icon-btn { margin-left: auto; color: var(--on-forest-muted); }
   .sb-user .icon-btn:hover { background: rgba(245,235,221,.12); color: var(--on-forest); }
 
-  .main { padding: clamp(16px, 3vw, 32px); max-width: 1200px; width: 100%; margin: 0 auto; }
+  .main { padding: clamp(16px, 3vw, 32px); max-width: 1200px; width: 100%; min-width: 0; margin: 0 auto; }
   .page-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 22px; flex-wrap: wrap; }
   .page-head h1 { font-size: clamp(21px, 3vw, 26px); font-weight: 700; }
   .page-head .sub { color: var(--muted); font-size: 14px; margin-top: 2px; }
@@ -274,6 +274,21 @@
     .ins-fact-val { font-size: 19px; }
   }
   /* emailing a guide: who it goes to, and what goes with it */
+  /* Settings → Message drafts */
+  .md-group { margin: 16px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .md-group:first-child { margin-top: 0; }
+  .md-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; margin-bottom: 6px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); color: inherit; cursor: pointer; }
+  .md-row:hover { border-color: var(--brand); }
+  .md-row > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+  .md-row > span:first-child > span { font-size: 12.5px; color: var(--muted); }
+  .md-row > svg { color: var(--muted); }
+  .md-body { font-family: var(--font-body); font-size: 14px; line-height: 1.5; }
+  .md-fields { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 4px; }
+  .md-chip { border: 1px solid var(--border-strong); background: var(--bg); color: var(--brand); border-radius: var(--r-full); padding: 4px 10px; font: 600 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; min-height: 30px; }
+  .md-chip:hover { border-color: var(--brand); background: var(--brand-soft); }
+  .md-preview-head { font-size: 13px; font-weight: 700; color: var(--muted); margin: 6px 0 6px; }
+  .md-preview { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.5; padding: 12px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); max-height: 260px; overflow-y: auto; }
+  .md-preview-sub { font-weight: 700; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
   .btn .btn-label { display: inline-flex; align-items: center; gap: 6px; }
   .ge-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   @media (max-width: 520px) { .ge-opts { grid-template-columns: 1fr; } }
@@ -427,6 +442,7 @@
 <script src="/shared.js?v=docare83"></script>
 <script src="/patient-guides.js?v=docare25"></script>
 <script src="/guide.js?v=docare83"></script>
-<script src="/doctor/app.js?v=docare84"></script>
+<script src="/message-templates.js?v=docare85"></script>
+<script src="/doctor/app.js?v=docare85"></script>
 </body>
 </html>

@@ -252,6 +252,18 @@ addColumn("organizations", "guide_bcc", "TEXT DEFAULT ''");
 addColumn("organizations", "mail_from", "TEXT DEFAULT ''");
 addColumn("organizations", "mail_from_name", "TEXT DEFAULT ''");
 addColumn("organizations", "mail_pass_sealed", "TEXT DEFAULT ''");
+// A clinic's own wording for the messages DocCare drafts (see
+// public/message-templates.js for the defaults).
+db.exec(`
+CREATE TABLE IF NOT EXISTS message_templates (
+  org_id INTEGER NOT NULL REFERENCES organizations(id),
+  key TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (org_id, key)
+);`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS guide_emails (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

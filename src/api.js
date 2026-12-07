@@ -8,6 +8,7 @@ const { guidePdf } = require("./guide-pdf");
 const { practiceReport } = require("./practice-report");
 const { clinicalInsights } = require("./insights");
 const mailer = require("./mailer");
+const { MESSAGE_TEMPLATES, MESSAGE_TEMPLATE_KEYS } = require("../public/message-templates.js");
 
 const SESSION_HOURS = { doctor: 24 * 14, patient: 24 * 90 };
 
@@ -1583,6 +1584,44 @@ function sendGuidePdf(res, patient, payload) {
   });
   res.end(pdf);
 }
+
+// ── message drafts: the clinic's own wording ────────────────────────────
+// Every signed-in staff member gets the clinic's edited drafts; only the
+// Super admin changes them. A draft not edited uses the app's default.
+function messageTemplates(orgId) {
+  const rows = db.prepare(`SELECT t.key, t.subject, t.body, t.updated_at, u.name AS updated_by
+    FROM message_templates t LEFT JOIN users u ON u.id = t.updated_by WHERE t.org_id = ?`).all(orgId);
+  const out = {};
+  for (const r of rows) if (MESSAGE_TEMPLATE_KEYS.includes(r.key)) out[r.key] = { subject: r.subject, body: r.body, updatedAt: r.updated_at, updatedBy: r.updated_by || "" };
+  return out;
+}
+route("GET", "/api/message-templates", (req, res) => {
+  const me = getDoctor(req);
+  if (!me) return json(res, 401, { error: "Not signed in." });
+  json(res, 200, messageTemplates(me.org_id));
+});
+route("PUT", "/api/message-templates", (req, res, p, body) => {
+  const me = requireSuperadmin(req);
+  if (!me) return json(res, 403, { error: "Only the Super admin can change the message drafts." });
+  const def = MESSAGE_TEMPLATES.find((t) => t.key === body.key);
+  if (!def) return json(res, 400, { error: "Unknown message draft." });
+  const text = String(body.body || "").replace(/\r\n/g, "\n").trim();
+  const subject = def.subject ? String(body.subject || "").replace(/[\r\n]+/g, " ").trim() : "";
+  if (!text) return json(res, 400, { error: "The message can't be empty." });
+  if (def.subject && !subject) return json(res, 400, { error: "The subject can't be empty." });
+  if (text.length > 8000 || subject.length > 300) return json(res, 400, { error: "That draft is too long." });
+  db.prepare(`INSERT INTO message_templates (org_id, key, subject, body, updated_by, updated_at) VALUES (?,?,?,?,?,datetime('now'))
+    ON CONFLICT(org_id, key) DO UPDATE SET subject = excluded.subject, body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+    .run(me.org_id, def.key, subject, text, me.id);
+  json(res, 200, messageTemplates(me.org_id));
+});
+// Back to the app's default wording.
+route("POST", "/api/message-templates/reset", (req, res, p, body) => {
+  const me = requireSuperadmin(req);
+  if (!me) return json(res, 403, { error: "Only the Super admin can change the message drafts." });
+  db.prepare("DELETE FROM message_templates WHERE org_id = ? AND key = ?").run(me.org_id, String(body.key || ""));
+  json(res, 200, messageTemplates(me.org_id));
+});
 
 // ── emailing guides through the clinic's own Gmail sender ───────────────
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]{2,}$/;
