@@ -1271,6 +1271,7 @@ async function viewPatient(id) {
           <a class="btn btn-secondary btn-sm" href="/api/patients/${p.id}/guide-pdf" download>${icon("file", 16)} Download PDF</a>
           <button class="btn btn-secondary btn-sm" id="btn-refilllink">${icon("syringe", 16)} Send refill link</button>
           <button class="btn btn-secondary btn-sm" id="btn-pdf">${icon("file", 16)} Send PDF</button>
+          ${canPrescribe() && active.length ? `<button class="btn btn-secondary btn-sm" id="btn-republish" title="Rebuild the record, targets and instructions from the current chart and programs">${icon("trend", 16)} Re-publish</button>` : ""}
           <button class="btn btn-accent btn-sm" id="btn-wa">${icon("whatsapp", 16)} Send guide link</button>
         </div>
         ${guidePickerHTML(guidePlans, activeId)}
@@ -1290,6 +1291,8 @@ async function viewPatient(id) {
         document.getElementById("btn-pdf").addEventListener("click", () => guidePdfModal(p));
         document.getElementById("btn-wa").addEventListener("click", () => guideLinkModal(p));
         document.getElementById("btn-refilllink").addEventListener("click", () => refillLinkModal(p));
+        const rp = document.getElementById("btn-republish");
+        if (rp) rp.addEventListener("click", () => republishModal(p, active, latestWeight));
       }
     }
 
@@ -2134,6 +2137,156 @@ async function wireGuideEmailSettings() {
       toast(r.configured ? "Email settings saved" : "Saved. Add the app password to start sending.");
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   });
+}
+
+// ── re-publish: rebuild what a consultation works out once ───────────
+// Publishing writes the clinical record, the nutrition targets and the
+// how-to-take steps from the chart and programs as they were then. After the
+// chart or a program changes, Re-publish works them out again with the same
+// builders the consultation uses, then offers to send the updated guide.
+const REPUBLISH_PARTS = [
+  { key: "record", label: "Clinical record", sub: "The EMR record, rewritten from the current chart, programs, doses, labs and supplements. Your own clinical note is kept." },
+  { key: "diet", label: "Nutrition targets", sub: "Daily calories and protein from the latest weight and goal weight, with the example meals rebuilt to match." },
+  { key: "instructions", label: "Treatment instructions", sub: "Each program's how-to-take steps and warnings, back to the protocol library's wording." },
+];
+
+// The library medication and, for a peptide, the protocol matching its dose.
+function republishItem(pl) {
+  const template = S.templates.find((t) => t.category === pl.category && (t.config.medication || t.name) === pl.medication) || null;
+  let protocol = null;
+  if (pl.category === "peptide") {
+    const loose = (x) => String(x || "").replace(/\s+/g, "").toLowerCase();
+    for (const o of peptideProtocolOptions(pl.medication, template)) {
+      const t = { phases: [] , protocol: o.protocol };
+      try { applyProtocolTo(t); } catch { continue; }
+      if (loose(t.dose) === loose(pl.dose)) { protocol = o.protocol; break; }
+    }
+  }
+  return { ...pl, halfLifeHours: pl.half_life_hours, bloodTest: pl.blood_test, template, protocol };
+}
+
+function republishModal(p, active, latestWeight) {
+  const scrim = modal(`
+    <div class="modal-head"><h3>Re-publish guide</h3><button class="icon-btn" data-close aria-label="Close">${icon("x", 18)}</button></div>
+    <p class="hint" style="margin:-6px 0 14px">Works these out again from <b>${esc(p.name)}</b>'s current chart and ${active.length > 1 ? `${active.length} active programs` : "active program"}, as a new consultation would. The guide link, PDF and portal show the result straight away.</p>
+    <div class="rp-parts">${REPUBLISH_PARTS.map((x) => `
+      <label class="ge-opt"><input type="checkbox" data-rp="${x.key}" checked><span><b>${x.label}</b><span>${x.sub}</span></span></label>`).join("")}
+    </div>
+    <div class="fm-banner" style="margin:12px 0 0">${icon("info", 18)}<div>Anything edited by hand in the parts you tick is replaced.</div></div>
+    <p class="err-text" id="rp-err" hidden role="alert"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      <button class="btn btn-secondary" type="button" data-close>Cancel</button>
+      <button class="btn btn-primary" type="button" id="rp-go"><span class="spin"></span><span class="btn-label">${icon("trend", 16)} Re-publish</span></button>
+    </div>`);
+  scrim.querySelector("#rp-go").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, err = scrim.querySelector("#rp-err");
+    const want = Object.fromEntries([...scrim.querySelectorAll("[data-rp]")].map((c) => [c.dataset.rp, c.checked]));
+    if (!want.record && !want.diet && !want.instructions) { err.textContent = "Tick at least one part to rebuild."; err.hidden = false; return; }
+    err.hidden = true; btn.disabled = true; btn.classList.add("loading");
+    try {
+      const done = await republish(p, active, latestWeight, want);
+      scrim.remove();
+      republishedModal(p, done);
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false;
+      btn.disabled = false; btn.classList.remove("loading");
+    }
+  });
+}
+
+async function republish(p, active, latestWeight, want) {
+  const weight = latestWeight || p.current_weight_kg || p.start_weight_kg;
+  const changes = new Map(active.map((pl) => [pl.id, {}]));
+  const items = new Map(active.map((pl) => [pl.id, republishItem(pl)]));
+  const kept = [];
+
+  if (want.instructions) {
+    for (const pl of active) {
+      const it = items.get(pl.id);
+      if (pl.category === "peptide" && !it.protocol) { kept.push(`${pl.medication}: no library protocol matches ${pl.dose || "its dose"}, so its instructions were kept`); continue; }
+      const ins = defaultInstructionsFor(it), warn = defaultWarningsFor(it);
+      if (ins && ins !== pl.instructions) changes.get(pl.id).instructions = ins;
+      if (warn && warn !== pl.warnings) changes.get(pl.id).warnings = warn;
+      if (!ins && !warn) kept.push(`${pl.medication}: no library wording, so its instructions were kept`);
+    }
+  }
+  const dietOf = new Map(active.map((pl) => [pl.id, pl.diet || {}]));
+  if (want.diet) {
+    const fresh = defaultDietForPatient({ ...p, current_weight_kg: weight });
+    fresh.proteinTarget = dietProteinTarget(fresh) || undefined;
+    fresh.meals = defaultDietMeals(fresh.proteinTarget);
+    for (const pl of active) {
+      if (pl.category !== "glp1") continue;
+      const next = { ...fresh, ...(pl.diet && pl.diet.note ? { note: pl.diet.note } : {}) };
+      dietOf.set(pl.id, next);
+      if (JSON.stringify(next) !== JSON.stringify(pl.diet || {})) changes.get(pl.id).diet = next;
+    }
+    if (!active.some((pl) => pl.category === "glp1")) kept.push("Nutrition targets: no weight-loss program is active, so there were none to update");
+  }
+  if (want.record) {
+    // One consultation stores the same record on each of its programs, so
+    // programs sharing a record are rebuilt together.
+    const groups = new Map();
+    for (const pl of active) {
+      const k = pl.clinical_suggestion || `plan-${pl.id}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(pl);
+    }
+    for (const group of groups.values()) {
+      const first = group[0];
+      const glp = group.find((pl) => pl.category === "glp1");
+      const m = { ...computeMetrics({ heightCm: p.height_cm, weightKg: weight, goalWeightKg: p.goal_weight_kg, age: p.age, gender: p.gender, activityLevel: p.activity_level }, S.presets.activityLevels) };
+      const d = glp ? dietOf.get(glp.id) : null;
+      if (d && d.calories) m.target = d.calories;
+      if (d && d.proteinMin) { m.proteinMin = d.proteinMin; m.proteinMax = d.proteinMax; m.proteinBasisKg = d.proteinBasisKg; m.proteinBasis = d.proteinBasis; }
+      if (d) m.plate = d.plate;
+      const groupItems = group.map((pl) => ({ ...items.get(pl.id), ...changes.get(pl.id) }));
+      const text = buildMultiClinicalSuggestion({
+        name: p.name, title: p.title, gender: p.gender, mobile: p.mobile, age: p.age, heightCm: p.height_cm, weightKg: weight,
+        chronicIllnesses: p.chronic_illnesses, medications: p.medications, allergies: p.allergies, intake: p.intake || {},
+        noMedication: false, medicationWhy: "", fromForm: null,
+      }, groupItems, m, first.clinical_note || "", first.followup_days || 28, first.labTests || [], first.suppList || []);
+      if (!text) { kept.push("Clinical record: not enough chart details to rebuild it, so it was kept"); continue; }
+      // The record keeps the consultation's own date, and says when it was revised.
+      const seen = new Date(String(first.created_at || "").replace(" ", "T") + "Z");
+      const today = fmtDMY(new Date());
+      const dated = isNaN(seen) ? text : text.replace(/^Date of (Encounter|Review): .*$/m, (_, kind) => `Date of ${kind}: ${fmtDMY(seen)}${fmtDMY(seen) === today ? "" : ` (revised ${today})`}`);
+      for (const pl of group) if (dated !== pl.clinical_suggestion) changes.get(pl.id).clinicalSuggestion = dated;
+    }
+  }
+
+  const summary = { record: 0, diet: 0, instructions: 0 };
+  for (const pl of active) {
+    const c = changes.get(pl.id);
+    if (!Object.keys(c).length) continue;
+    await api("PATCH", `/api/plans/${pl.id}`, c);
+    if (c.clinicalSuggestion) summary.record++;
+    if (c.diet) summary.diet++;
+    if (c.instructions || c.warnings) summary.instructions++;
+  }
+  return { summary, kept };
+}
+
+function republishedModal(p, { summary, kept }) {
+  const lines = [];
+  if (summary.record) lines.push(`Clinical record rebuilt${summary.record > 1 ? ` on ${summary.record} programs` : ""}`);
+  if (summary.diet) lines.push("Nutrition targets and example meals recalculated");
+  if (summary.instructions) lines.push(`Treatment instructions refreshed on ${summary.instructions} program${summary.instructions > 1 ? "s" : ""}`);
+  const scrim = modal(`
+    <div class="modal-head"><h3>Guide re-published</h3><button class="icon-btn" data-close aria-label="Close">${icon("x", 18)}</button></div>
+    ${lines.length ? `<ul class="rp-done">${lines.map((l) => `<li>${icon("checkCircle", 16)} ${esc(l)}</li>`).join("")}</ul>` : `<p style="margin:0 0 10px">Everything was already up to date. Nothing needed changing.</p>`}
+    ${kept.length ? `<p class="hint" style="margin:8px 0 0">${kept.map(esc).join("<br>")}</p>` : ""}
+    <p style="margin:14px 0 10px;font-size:14px">Send ${esc(p.name)} the updated guide?</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-accent" type="button" id="rp-link">${icon("whatsapp", 17)} Send guide link</button>
+      <button class="btn btn-secondary" type="button" id="rp-pdf">${icon("file", 17)} Send PDF or email</button>
+      <button class="btn btn-ghost" type="button" data-close>Not now</button>
+    </div>`);
+  scrim.querySelector("#rp-link").addEventListener("click", () => { scrim.remove(); guideLinkModal(p); });
+  scrim.querySelector("#rp-pdf").addEventListener("click", () => { scrim.remove(); guidePdfModal(p); });
+  scrim.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => route()));
+  scrim.querySelector("#rp-link").addEventListener("click", () => route());
+  scrim.querySelector("#rp-pdf").addEventListener("click", () => route());
 }
 
 // ── dedicated refill link ────────────────────────────────────────
