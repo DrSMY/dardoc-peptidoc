@@ -1445,6 +1445,21 @@ route("POST", "/api/patients/:id/visits", async (req, res, p, body) => {
   json(res, 200, { id: Number(r.lastInsertRowid) });
 });
 
+// Re-publishing a health plan (a visit with nothing prescribed): its record
+// and nutrition targets, worked out again from the current chart.
+route("PATCH", "/api/visits/:id", (req, res, p, body) => {
+  const doc = requireClinician(req);
+  if (!doc) return json(res, 403, NOT_CLINICIAN);
+  const visit = db.prepare("SELECT * FROM visit_records WHERE id = ?").get(p.id);
+  if (!visit || !patientInOrg(visit.patient_id, doc)) return json(res, 404, NOT_IN_ORG);
+  const sets = [], vals = [];
+  if (body.clinicalSuggestion !== undefined) { sets.push("clinical_suggestion = ?"); vals.push(String(body.clinicalSuggestion)); }
+  if (body.diet !== undefined && body.diet && typeof body.diet === "object") { sets.push("diet_json = ?"); vals.push(JSON.stringify(body.diet)); }
+  if (!sets.length) return json(res, 400, { error: "Nothing to update." });
+  db.prepare(`UPDATE visit_records SET ${sets.join(", ")} WHERE id = ?`).run(...vals, visit.id);
+  json(res, 200, { ok: true });
+});
+
 // ── shareable guide links ────────────────────────────────────────
 // A doctor sends a patient a private link; it opens their current active
 // guide as a web page with no sign-in, and can be reopened until it expires

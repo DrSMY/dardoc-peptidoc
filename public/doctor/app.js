@@ -1250,9 +1250,12 @@ async function viewPatient(id) {
           <button class="btn btn-secondary btn-sm" id="btn-copytext">${icon("copy", 16)} Copy guide text</button>
           <a class="btn btn-secondary btn-sm" href="/api/patients/${p.id}/guide-pdf" download>${icon("file", 16)} Download PDF</a>
           <button class="btn btn-secondary btn-sm" id="btn-pdf">${icon("file", 16)} Send PDF</button>
+          ${canPrescribe() ? `<button class="btn btn-secondary btn-sm" id="btn-republish" title="Rebuild the record and nutrition targets from the current chart">${icon("trend", 16)} Re-publish</button>` : ""}
           <button class="btn btn-accent btn-sm" id="btn-wa">${icon("whatsapp", 16)} Send guide link</button>
         </div>
         ${buildVisitGuide(visits[0], p, S.user.name)}`;
+        const rpv = document.getElementById("btn-republish");
+        if (rpv) rpv.addEventListener("click", () => republishModal({ ...p, noMedication: true }, [], latestWeight, visits[0]));
         document.getElementById("btn-copytext").addEventListener("click", async () => {
           await navigator.clipboard.writeText(buildVisitGuideText(visits[0], p, S.user.name));
           toast("Guide text copied");
@@ -2165,11 +2168,15 @@ function republishItem(pl) {
   return { ...pl, halfLifeHours: pl.half_life_hours, bloodTest: pl.blood_test, template, protocol };
 }
 
-function republishModal(p, active, latestWeight) {
+function republishModal(p, active, latestWeight, visit) {
+  // A health plan has no program, so there are no treatment instructions.
+  const parts = visit
+    ? REPUBLISH_PARTS.filter((x) => x.key !== "instructions").map((x) => (x.key === "record" ? { ...x, sub: "The EMR record, rewritten from the current chart, goals, labs and supplements. Your own clinical note is kept." } : x))
+    : REPUBLISH_PARTS;
   const scrim = modal(`
     <div class="modal-head"><h3>Re-publish guide</h3><button class="icon-btn" data-close aria-label="Close">${icon("x", 18)}</button></div>
-    <p class="hint" style="margin:-6px 0 14px">Works these out again from <b>${esc(p.name)}</b>'s current chart and ${active.length > 1 ? `${active.length} active programs` : "active program"}, as a new consultation would. The guide link, PDF and portal show the result straight away.</p>
-    <div class="rp-parts">${REPUBLISH_PARTS.map((x) => `
+    <p class="hint" style="margin:-6px 0 14px">Works these out again from <b>${esc(p.name)}</b>'s current chart${visit ? " for their health plan" : ` and ${active.length > 1 ? `${active.length} active programs` : "active program"}`}, as a new consultation would. The guide link, PDF and portal show the result straight away.</p>
+    <div class="rp-parts">${parts.map((x) => `
       <label class="ge-opt"><input type="checkbox" data-rp="${x.key}" checked><span><b>${x.label}</b><span>${x.sub}</span></span></label>`).join("")}
     </div>
     <div class="fm-banner" style="margin:12px 0 0">${icon("info", 18)}<div>Anything edited by hand in the parts you tick is replaced.</div></div>
@@ -2184,7 +2191,7 @@ function republishModal(p, active, latestWeight) {
     if (!want.record && !want.diet && !want.instructions) { err.textContent = "Tick at least one part to rebuild."; err.hidden = false; return; }
     err.hidden = true; btn.disabled = true; btn.classList.add("loading");
     try {
-      const done = await republish(p, active, latestWeight, want);
+      const done = visit ? await republishVisit(p, visit, latestWeight, want) : await republish(p, active, latestWeight, want);
       scrim.remove();
       republishedModal(p, done);
     } catch (ex) {
@@ -2247,10 +2254,7 @@ async function republish(p, active, latestWeight, want) {
         noMedication: false, medicationWhy: "", fromForm: null,
       }, groupItems, m, first.clinical_note || "", first.followup_days || 28, first.labTests || [], first.suppList || []);
       if (!text) { kept.push("Clinical record: not enough chart details to rebuild it, so it was kept"); continue; }
-      // The record keeps the consultation's own date, and says when it was revised.
-      const seen = new Date(String(first.created_at || "").replace(" ", "T") + "Z");
-      const today = fmtDMY(new Date());
-      const dated = isNaN(seen) ? text : text.replace(/^Date of (Encounter|Review): .*$/m, (_, kind) => `Date of ${kind}: ${fmtDMY(seen)}${fmtDMY(seen) === today ? "" : ` (revised ${today})`}`);
+      const dated = datedRecord(text, first.created_at);
       for (const pl of group) if (dated !== pl.clinical_suggestion) changes.get(pl.id).clinicalSuggestion = dated;
     }
   }
@@ -2265,6 +2269,45 @@ async function republish(p, active, latestWeight, want) {
     if (c.instructions || c.warnings) summary.instructions++;
   }
   return { summary, kept };
+}
+
+// The record keeps the consultation's own date, and says when it was revised.
+function datedRecord(text, createdAt) {
+  const seen = new Date(String(createdAt || "").replace(" ", "T") + "Z");
+  const today = fmtDMY(new Date());
+  return isNaN(seen) ? text : text.replace(/^Date of (Encounter|Review): .*$/m, (_, kind) => `Date of ${kind}: ${fmtDMY(seen)}${fmtDMY(seen) === today ? "" : ` (revised ${today})`}`);
+}
+
+async function republishVisit(p, v, latestWeight, want) {
+  const weight = latestWeight || p.current_weight_kg || p.start_weight_kg;
+  const kept = [], change = {};
+  let diet = v.diet || {};
+  if (want.diet) {
+    const fresh = defaultDietForPatient({ ...p, current_weight_kg: weight });
+    fresh.proteinTarget = dietProteinTarget(fresh) || undefined;
+    fresh.meals = defaultDietMeals(fresh.proteinTarget);
+    diet = { ...fresh, ...(v.diet && v.diet.note ? { note: v.diet.note } : {}) };
+    if (JSON.stringify(diet) !== JSON.stringify(v.diet || {})) change.diet = diet;
+  }
+  if (want.record) {
+    const m = { ...computeMetrics({ heightCm: p.height_cm, weightKg: weight, goalWeightKg: p.goal_weight_kg, age: p.age, gender: p.gender, activityLevel: p.activity_level }, S.presets.activityLevels) };
+    if (diet.calories) m.target = diet.calories;
+    if (diet.proteinMin) { m.proteinMin = diet.proteinMin; m.proteinMax = diet.proteinMax; m.proteinBasisKg = diet.proteinBasisKg; m.proteinBasis = diet.proteinBasis; }
+    m.plate = diet.plate;
+    const days = v.next_followup && v.created_at ? Math.max(1, Math.round((new Date(v.next_followup + "T12:00:00Z") - new Date(String(v.created_at).replace(" ", "T") + "Z")) / 864e5)) : 28;
+    const text = buildMultiClinicalSuggestion({
+      name: p.name, title: p.title, gender: p.gender, mobile: p.mobile, age: p.age, heightCm: p.height_cm, weightKg: weight,
+      chronicIllnesses: p.chronic_illnesses, medications: p.medications, allergies: p.allergies, intake: p.intake || {},
+      noMedication: true, medicationWhy: v.medicationWhy || "", fromForm: null,
+    }, [], m, v.clinical_note || "", days, v.labTests || [], v.suppList || []);
+    if (!text) kept.push("Clinical record: not enough chart details to rebuild it, so it was kept");
+    else {
+      const dated = datedRecord(text, v.created_at);
+      if (dated !== v.clinical_suggestion) change.clinicalSuggestion = dated;
+    }
+  }
+  if (Object.keys(change).length) await api("PATCH", `/api/visits/${v.id}`, change);
+  return { summary: { record: change.clinicalSuggestion ? 1 : 0, diet: change.diet ? 1 : 0, instructions: 0 }, kept };
 }
 
 function republishedModal(p, { summary, kept }) {
