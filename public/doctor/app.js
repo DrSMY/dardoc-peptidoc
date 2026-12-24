@@ -964,12 +964,31 @@ function alertSummary(symptoms) {
 }
 
 // ── patients list ────────────────────────────────────────────────
+// A stored UTC timestamp's calendar day in the UAE, as "YYYY-MM-DD".
+function dubaiDay(iso) {
+  if (!iso) return "";
+  const d = new Date(iso.replace(" ", "T") + (iso.endsWith("Z") ? "" : "Z"));
+  if (isNaN(d)) return String(iso).slice(0, 10);
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+}
+// "Today", "Yesterday", "Monday 21 Dec" this week, else "15 Nov 2026".
+function dayLabel(day) {
+  if (!day) return "Date unknown";
+  const today = dubaiDay(new Date().toISOString());
+  const diff = Math.round((Date.parse(today) - Date.parse(day)) / 86400000);
+  if (diff === 0) return "Updated today";
+  if (diff === 1) return "Updated yesterday";
+  const d = new Date(day + "T12:00:00Z");
+  if (diff > 1 && diff < 7) return "Updated " + d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+  return "Updated " + d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 async function viewPatients() {
   view().innerHTML = `<div class="skel" style="height:400px"></div>`;
   S.patients = await api("GET", "/api/patients");
   view().innerHTML = `
   <div class="page-head">
-    <div><h1>Patients</h1><div class="sub">${S.patients.length} registered</div></div>
+    <div><h1>Patients</h1><div class="sub">${S.patients.length} registered · newest updates first</div></div>
     ${canPrescribe() ? `<a class="btn btn-primary" href="#/consult">${icon("plus", 18)} New consultation</a>` : ""}
   </div>
   <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px 20px;flex-wrap:wrap">
@@ -995,7 +1014,13 @@ async function viewPatients() {
     const moreNote = !q && all.length > CAP
       ? `<div class="hint" style="padding:12px 16px">${icon("search", 13)} Showing ${CAP} of ${all.length} patients — search by name or mobile to find any record.</div>`
       : "";
-    document.getElementById("pt-list").innerHTML = (list.length ? list.map((p) => `
+    // One heading per day the file was last updated (UAE time), newest first.
+    let lastDay = null;
+    const rows = list.map((p) => {
+      const day = dubaiDay(p.updated_at || p.created_at);
+      const head = day !== lastDay ? `<div class="pt-day" role="heading" aria-level="2">${esc(dayLabel(day))}</div>` : "";
+      lastDay = day;
+      return head + `
       <a class="pt-row" href="#/patient/${p.id}">
         <div class="avatar">${esc(initials(p.name))}</div>
         <div class="pt-info">
@@ -1006,7 +1031,9 @@ async function viewPatients() {
           <div class="pt-meta">+${esc(p.mobile)}${p.current_plan ? ` · ${esc(p.current_plan)}` : " · no active program"}${p.last_weight ? ` · ${esc(p.last_weight)} kg` : ""}</div>
         </div>
         <div class="pt-side">${p.active_plans ? `<span class="badge badge-green">active</span><br>` : `<span class="badge badge-gray">inactive</span><br>`}<span style="font-size:11.5px">${p.last_activity ? "seen " + timeAgo(p.last_activity) : "no activity"}</span></div>
-      </a>`).join("") : `<div class="empty">${icon("users", 34)}<div class="empty-title">No patients found</div><p>${q ? "Try a different name or mobile number." : "Start a new consultation to register your first patient."}</p></div>`) + moreNote;
+      </a>`;
+    });
+    document.getElementById("pt-list").innerHTML = (list.length ? rows.join("") : `<div class="empty">${icon("users", 34)}<div class="empty-title">No patients found</div><p>${q ? "Try a different name or mobile number." : "Start a new consultation to register your first patient."}</p></div>`) + moreNote;
   };
   paint();
   document.getElementById("pt-search").addEventListener("input", (e) => paint(e.target.value.toLowerCase().trim()));

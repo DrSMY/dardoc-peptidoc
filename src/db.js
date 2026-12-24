@@ -215,6 +215,7 @@ addColumn("patients", "goal_weight_kg", "REAL");
 // DOB is on file the API always reports the *current* age computed from it,
 // so the record never goes stale; `age` is only the stored fallback.
 addColumn("patients", "dob", "TEXT");
+addColumn("patients", "details_updated_at", "TEXT");             // last edit to the patient's details
 
 // ── incomplete consultations ("save for later") ──────────────────
 // A snapshot of the wizard's in-memory state, so a consultation that can't

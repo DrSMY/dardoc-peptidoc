@@ -966,10 +966,22 @@ route("GET", "/api/patients", (req, res) => {
          SELECT created_at FROM dose_logs WHERE patient_id = p.id
          UNION ALL SELECT created_at FROM checkins WHERE patient_id = p.id
       )) AS last_activity,
+      -- When the clinic last changed this patient's file: registration, a
+      -- program created or edited, a visit recorded, a refill asked for or
+      -- decided, or an edit to their details. The patient's own daily
+      -- logs don't count; they show as "seen" instead.
+      (SELECT MAX(t) FROM (
+         SELECT p.created_at AS t
+         UNION ALL SELECT p.details_updated_at
+         UNION ALL SELECT MAX(created_at, COALESCE(updated_at, ''), COALESCE(last_edited_at, '')) FROM plans WHERE patient_id = p.id
+         UNION ALL SELECT created_at FROM visit_records WHERE patient_id = p.id
+         UNION ALL SELECT MAX(created_at, COALESCE(decided_at, '')) FROM refill_requests WHERE patient_id = p.id
+         UNION ALL SELECT created_at FROM patient_file_edits WHERE patient_id = p.id
+      )) AS updated_at,
       (SELECT COUNT(*) FROM checkins c WHERE c.patient_id = p.id AND c.flagged = 1 AND c.reviewed = 0) AS open_alerts,
       (SELECT COUNT(*) FROM messages m WHERE m.patient_id = p.id AND m.sender = 'patient' AND m.read_at IS NULL) AS unread_msgs
     FROM patients p WHERE p.archived = 0 AND p.org_id = ?
-    ORDER BY p.created_at DESC`).all(me.org_id);
+    ORDER BY updated_at DESC, p.id DESC`).all(me.org_id);
   json(res, 200, rows.map((r) => ({ ...withLiveAge(r), pin_hash: undefined })));
 });
 
@@ -1101,6 +1113,7 @@ route("PATCH", "/api/patients/:id", async (req, res, p, body) => {
   if (body.mobile !== undefined) { sets.push("mobile = ?"); vals.push(normMobile(body.mobile)); }
   if (body.intake !== undefined) { sets.push("intake_json = ?"); vals.push(JSON.stringify(body.intake)); }
   if (!sets.length) return json(res, 400, { error: "Nothing to update." });
+  sets.push("details_updated_at = datetime('now')"); // dates the file on the Patients list
   vals.push(p.id);
   db.prepare(`UPDATE patients SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
   if (body.fileEdit) {
