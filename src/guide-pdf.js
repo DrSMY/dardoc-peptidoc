@@ -18,14 +18,16 @@ const { PdfDocument, textWidth, PAGE_W, PAGE_H } = require("./pdf");
 const { qrMatrix } = require("./qr");
 
 const ctx = vm.createContext({ console });
-for (const f of ["patient-guides.js", "guide.js", "g/guide-model.js"]) {
+for (const f of ["patient-guides.js", "guide.js", "g/guide-model.js", "g/strength.js"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8"), ctx, { filename: f });
 }
 const G = vm.runInContext(`({ planModel, visitModel, parseProse, splitLabel, prettyHead, bulletsOf, splitDose, splitWater, toNumber, cap,
   weeksText, heroLede, followWindow, nextFollowupOf, arrangeText, proteinRange, rangeText, untilItems, welcomeLines, closingMessage,
   stepsFrom, doctorInstructions, doseLadder, plateParts, urgentFor, guideFreqPhrase, commaList, lcFirst, dietProteinRangeText,
   dietProteinBasisText, dietExampleDayTotal, ROUTE_LABEL, ROUTE_NOUN, DAY_TONES, CUSTOMER_CARE, DIET_FOOD_GROUPS, DIET_PROTEIN_SWAPS,
-  DIET_WHY_TEXT, GLP1_MESSAGE_REASONS, PEPTIDE_MESSAGE_REASONS })`, ctx);
+  DIET_WHY_TEXT, GLP1_MESSAGE_REASONS, PEPTIDE_MESSAGE_REASONS,
+  showsStrength, strengthShapes, strengthDayIcon, STRENGTH_TITLE, STRENGTH_LEDE, STRENGTH_LOSS, STRENGTH_LOSS_NOTE, STRENGTH_REASONS, STRENGTH_WEEK,
+  STRENGTH_SETS, STRENGTH_LEVEL, STRENGTH_SAFETY, STRENGTH_MOVES, STRENGTH_MOVES_TITLE, STRENGTH_MOVES_LEDE })`, ctx);
 
 // The app's own line icons, so the PDF and the screens share one set.
 const ICONS = (() => {
@@ -926,6 +928,102 @@ function tipsRows(s, med) {
   return rows;
 }
 
+// ── strength training ────────────────────────────────────────────────
+const GOLD = "#B58A3C";
+const FIGURE = { near: C.ink, arm: C.leaf, far: "#8DB0A3", prop: "#CDBB9F", gold: GOLD, halo: C.card };
+function figure(pg, x, y, s, pose) {
+  G.strengthShapes(pose).forEach((p) => {
+    if (p.at) pg.circle(x + p.at[0] * s, y + p.at[1] * s, p.r * s, { fill: FIGURE[p.c] });
+    else pg.icon(`<polyline points="${p.pts.map((a) => a.map((n) => n.toFixed(2)).join(",")).join(" ")}"/>`, x, y, 24 * s, { color: FIGURE[p.c], width: p.w });
+  });
+}
+function posePair(pg, m, x, y, w, h) {
+  pg.rect(x, y, w, h, { fill: C.card, radius: 10 });
+  const s = (h - 22) / 100, half = w / 2;
+  figure(pg, x + half / 2 - 57 * s - 2, y + 12 - (m.up || 0) * s, s, m.a);
+  figure(pg, x + half + half / 2 - 57 * s + 2, y + 12 - (m.up || 0) * s, s, m.b);
+  pg.icon(ICONS.arrowRight, x + half - 6, y + h / 2 - 6, 12, { color: GOLD, width: 2.2 });
+}
+function moveCell(m, w, figH) {
+  const how = wrap(runsOf(m.how), w, 8.6);
+  const opt = wrap(runsOf(`**Easier:** ${m.easier}. **Harder:** ${m.harder}.`), w, 7.8);
+  return { h: figH + 32 + how.length * 12 + 3 + opt.length * 11, draw(pg, x, y) {
+    posePair(pg, m, x, y, w, figH);
+    let yy = y + figH + 15;
+    pg.text(m.name, x, yy, { size: 11, bold: true, color: C.ink });
+    const rw = textWidth(m.reps, true, 8.6);
+    pg.text(m.reps, x + w - rw, yy, { size: 8.6, bold: true, color: C.leaf });
+    pg.text(m.works, x, yy + 11.5, { size: 7.8, color: C.muted });
+    yy += 26;
+    how.forEach((l, i) => drawLine(pg, l, x, yy + i * 12, 8.6, C.text));
+    yy += how.length * 12 + 3;
+    opt.forEach((l, i) => drawLine(pg, l, x, yy + i * 11, 7.8, C.muted));
+  } };
+}
+function movesGrid(moves, figH, rowGap) {
+  const g = 20, w = (CW - g) / 2, rows = [];
+  for (let i = 0; i < moves.length; i += 2) {
+    const l = moveCell(moves[i], w, figH), r = moves[i + 1] && moveCell(moves[i + 1], w, figH);
+    if (i) rows.push(gap(rowGap));
+    rows.push({ h: Math.max(l.h, r ? r.h : 0), draw(pg, x, y) { l.draw(pg, x, y); if (r) r.draw(pg, x + w + g, y); } });
+  }
+  return rows;
+}
+// What the weight you lose is made of, with and without strength work.
+function lossRow() {
+  return { h: 101, draw(pg, x, y, w) {
+    G.STRENGTH_LOSS.forEach(([t, f], i) => {
+      const yy = y + i * 47;
+      pg.text(t, x, yy + 8, { size: 8.8, color: C.ink });
+      const fw = w * f;
+      pg.rect(x, yy + 14, fw - 1.5, 22, { fill: "#E3CFA6", radius: [6, 0, 0, 6] });
+      pg.rect(x + fw + 1.5, yy + 14, w - fw - 1.5, 22, { fill: C.ink, radius: [0, 6, 6, 0] });
+      pg.text("Fat", x + 10, yy + 28.5, { size: 8.8, color: C.ink });
+      pg.text("Muscle", x + fw + 10, yy + 28.5, { size: 8.8, color: C.ivory });
+    });
+    pg.text(G.STRENGTH_LOSS_NOTE, x, y + 98, { size: 7.6, color: C.muted });
+  } };
+}
+function weekRow() {
+  return { h: 62, draw(pg, x, y, w) {
+    const g = 6, dw = (w - g * 6) / 7;
+    G.STRENGTH_WEEK.forEach(([d, t, k], i) => {
+      const dx = x + i * (dw + g), dark = k === "on", rest = k === "rest";
+      pg.rect(dx, y, dw, 62, k === "opt" ? { stroke: C.ink, lineWidth: 0.9, radius: 9 } : { fill: dark ? C.ink : rest ? C.card : C.soft, radius: 9 });
+      const mid = (s, yy, size, color) => pg.text(s, dx + (dw - textWidth(s, false, size)) / 2, yy, { size, color });
+      mid(d, y + 14, 7.8, dark ? C.ivoryMuted : C.muted);
+      pg.icon(G.strengthDayIcon(k), dx + dw / 2 - 9, y + 20, 18, { color: dark ? C.ivory : rest ? C.muted : C.ink, width: 1.8 });
+      mid(t, y + 53, 8.2, dark ? C.ivory : C.ink);
+    });
+  } };
+}
+const setsRow = () => ({ h: 66, draw(pg, x, y, w) {
+  const g = 18, cw = (w - 2 * g) / 3;
+  G.STRENGTH_SETS.forEach(([n, l, t], i) => { const cx = x + i * (cw + g); pg.text(n, cx, y + 18, { size: 20, color: C.ink }); pg.text(l, cx + textWidth(n, false, 20) + 6, y + 18, { size: 9, color: C.muted });
+    wrap(runsOf(t), cw, 8.4).forEach((ln, k) => drawLine(pg, ln, cx, y + 34 + k * 11.5, 8.4, C.text)); });
+} });
+function strengthPages(flow) {
+  flow.topic("Food & everyday habits", G.STRENGTH_TITLE, G.STRENGTH_LEDE);
+  flow.section("What the weight you lose is made of", 0);
+  flow.place([lossRow()]);
+  flow.gap(16);
+  const rw = CW / 2 - 12;
+  const cell = ([t, b]) => [...textRows(t, rw, { size: 10, bold: true, color: C.ink, lead: 15 }), ...textRows(b, rw, { size: 8.6, lead: 12.5 })];
+  const [a, b, c, d] = G.STRENGTH_REASONS.map(cell);
+  flow.place([columnsRow(a, b, rw, 24), gap(10), columnsRow(c, d, rw, 24)]);
+  flow.gap(12);
+  flow.section("A simple week to start with", 0);
+  flow.place([weekRow()]);
+  flow.gap(14);
+  flow.section("How much to do", 0);
+  flow.place([setsRow()]);
+  flow.place(textRows(G.STRENGTH_LEVEL, CW, { size: 8.8, lead: 13.5 }));
+  flow.gap(8);
+  flow.card([...headingRows("Stay safe", IN, { size: 11, after: 4 }), ...listRows([...G.STRENGTH_SAFETY], IN, { size: 8.6, itemGap: 5 })], C.card, 0);
+  flow.topic("Food & everyday habits", G.STRENGTH_MOVES_TITLE, G.STRENGTH_MOVES_LEDE);
+  flow.place(movesGrid(G.STRENGTH_MOVES, 98, 15));
+}
+
 function rhythmPage(flow, models, imgs) {
   const m = models.find((x) => x.diet) || models[0];
   const d = m.diet;
@@ -940,7 +1038,7 @@ function rhythmPage(flow, models, imgs) {
     const items = [
       [imgs.water, `${d.water || "2–3 L"}`.replace(/\s*daily\s*$/i, ""), "Water", `Sip water through the day: ${d.water}, unless advised otherwise. Avoid sugary drinks.`],
       [imgs.fibre, "25–35 g", "Fibre", "25–35 g a day from vegetables, fruit, lentils and whole grains keeps digestion moving and keeps you full for longer."],
-      [imgs.movement, "2–3×", "Movement", "Walk regularly and do strength exercises 2–3 times a week to protect your muscle."],
+      [imgs.movement, "2–3×", "Movement", `Walk regularly and do strength exercises 2–3 times a week to protect your muscle.${G.showsStrength(m) ? " The page before this one shows you six." : ""}`],
     ];
     const rows = [];
     items.forEach(([img, big, label, text], i) => {
@@ -1134,8 +1232,10 @@ function guidePdf({ patient, clinic, plans, visit }, { logo, photo } = {}) {
   const foodStart = flow.pageNo + 1;
   welcomePage(flow, models, imgs);
   if (dm.diet) { platePage(flow, dm.diet); mealsPage(flow, dm, imgs); }
+  const strength = G.showsStrength(dm);
+  if (strength) strengthPages(flow);
   rhythmPage(flow, models, imgs);
-  chapters.push({ label: "General guide: food & everyday habits", start: foodStart, end: flow.pageNo });
+  chapters.push({ label: `General guide: food${strength ? ", strength training" : ""} & everyday habits`, start: foodStart, end: flow.pageNo });
   const fuStart = flow.pageNo + 1;
   checkinPage(flow, models);
   planPageFollowup(flow, models, facility);

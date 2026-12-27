@@ -466,11 +466,60 @@ function foodPanel(m) {
       <div class="gp-habits">
         <div><h3>Water</h3><p>Sip water through the day: ${esc(d.water)}, unless advised otherwise. Avoid sugary drinks.</p></div>
         <div><h3>Fibre</h3><p>25–35 g a day from vegetables, fruit, lentils and whole grains keeps digestion moving and keeps you full for longer.</p></div>
-        <div><h3>Movement</h3><p>Walk regularly and do strength exercises 2–3 times a week to protect your muscle.</p></div>
+        <div><h3>Movement</h3><p>Walk regularly and do strength exercises 2–3 times a week to protect your muscle.${showsStrength(m) ? " Six simple ones are shown below." : ""}</p></div>
       </div>
     </article>
+    ${strengthSection(m)}
     ${suppCard(m)}
     ${m.std.food.length ? `<section class="gp-sec"><div class="gp-sec-head"><h2>More guidance</h2></div>${accList(m.std.food, med)}</section>` : ""}`;
+}
+
+// Strength training, for weight-loss patients (see strength.js).
+function strengthFigure(pose, up) {
+  return `<svg viewBox="0 -4 120 104" aria-hidden="true"><g transform="translate(0 ${-(up || 0)})">${strengthShapes(pose).map((p) => (p.at
+    ? `<circle class="gp-fig-dot gp-fig-${p.c}" cx="${p.at[0]}" cy="${p.at[1]}" r="${p.r}"/>`
+    : `<polyline class="gp-fig-${p.c}" stroke-width="${p.w}" points="${p.pts.map((a) => a.map((n) => n.toFixed(1)).join(",")).join(" ")}"/>`)).join("")}</g></svg>`;
+}
+function strengthSection(m) {
+  if (!showsStrength(m)) return "";
+  const glyph = (paths, cls) => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+  return `
+    <section class="gp-sec gp-strength">
+      <div class="gp-sec-head"><h2>${esc(STRENGTH_TITLE)}</h2></div>
+      <p class="gp-measure gp-st-lede">${esc(STRENGTH_LEDE)}</p>
+      <div class="gp-grid2">
+        <article class="gp-card gp-span2">
+          <h2>What the weight you lose is made of</h2>
+          ${STRENGTH_LOSS.map(([t, fat]) => `<p class="gp-st-barlabel">${esc(t)}</p>
+          <div class="gp-st-bar"><span style="flex:${fat}">Fat</span><span style="flex:${(1 - fat).toFixed(2)}">Muscle</span></div>`).join("")}
+          <p class="gp-small">${esc(STRENGTH_LOSS_NOTE)}</p>
+          <ul class="gp-foods">${STRENGTH_REASONS.map(([t, b]) => `<li><b>${esc(t)}</b><p>${esc(b)}</p></li>`).join("")}</ul>
+        </article>
+        <article class="gp-card gp-span2">
+          <h2>A simple week to start with</h2>
+          <ol class="gp-st-week">${STRENGTH_WEEK.map(([d, t, k]) => `<li class="gp-st-${k}"><span>${d}</span>${glyph(strengthDayIcon(k), "gp-st-ico")}<b>${t}</b></li>`).join("")}</ol>
+          <h3 class="gp-st-h3">How much to do</h3>
+          <div class="gp-st-sets">${STRENGTH_SETS.map(([n, l, t]) => `<div><p class="gp-st-num"><b>${n}</b> ${esc(l)}</p><p>${esc(t)}</p></div>`).join("")}</div>
+          <p class="gp-measure gp-st-level">${inline(STRENGTH_LEVEL)}</p>
+        </article>
+        <article class="gp-card gp-span2">
+          <h2>${esc(STRENGTH_MOVES_TITLE)}</h2>
+          <p class="gp-measure">${esc(STRENGTH_MOVES_LEDE)}</p>
+          <ul class="gp-st-moves">${STRENGTH_MOVES.map((x) => `
+            <li>
+              <div class="gp-st-pic" role="img" aria-label="${esc(x.name)}: start and finish positions">${strengthFigure(x.a, x.up)}${glyph('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', "gp-st-arrow")}${strengthFigure(x.b, x.up)}</div>
+              <div class="gp-st-name"><h3>${esc(x.name)}</h3><b>${esc(x.reps)}</b></div>
+              <p class="gp-st-works">${esc(x.works)}</p>
+              <p>${esc(x.how)}</p>
+              <p class="gp-st-opt"><b>Easier:</b> ${esc(x.easier)}. <b>Harder:</b> ${esc(x.harder)}.</p>
+            </li>`).join("")}</ul>
+        </article>
+        <article class="gp-card gp-card-beige gp-span2">
+          <h2>Stay safe</h2>
+          <ul class="gp-list">${STRENGTH_SAFETY.map((t) => `<li>${inline(t)}</li>`).join("")}</ul>
+        </article>
+      </div>
+    </section>`;
 }
 
 // ── side effects & safety ────────────────────────────────────────────
