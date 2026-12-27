@@ -26,8 +26,8 @@ const G = vm.runInContext(`({ planModel, visitModel, parseProse, splitLabel, pre
   stepsFrom, doctorInstructions, doseLadder, plateParts, urgentFor, guideFreqPhrase, commaList, lcFirst, dietProteinRangeText,
   dietProteinBasisText, dietExampleDayTotal, ROUTE_LABEL, ROUTE_NOUN, DAY_TONES, CUSTOMER_CARE, DIET_FOOD_GROUPS, DIET_PROTEIN_SWAPS,
   DIET_WHY_TEXT, GLP1_MESSAGE_REASONS, PEPTIDE_MESSAGE_REASONS,
-  showsStrength, strengthShapes, strengthDayIcon, STRENGTH_TITLE, STRENGTH_LEDE, STRENGTH_LOSS, STRENGTH_LOSS_NOTE, STRENGTH_REASONS, STRENGTH_WEEK,
-  STRENGTH_SETS, STRENGTH_LEVEL, STRENGTH_SAFETY, STRENGTH_MOVES, STRENGTH_MOVES_TITLE, STRENGTH_MOVES_LEDE })`, ctx);
+  showsStrength, strengthDayIcon, STRENGTH_TITLE, STRENGTH_LEDE, STRENGTH_KEEP_TITLE, STRENGTH_KEEP, STRENGTH_KEEP_NOTE, STRENGTH_REASONS, STRENGTH_WEEK,
+  STRENGTH_SETS, STRENGTH_LEVEL, STRENGTH_SAFETY, STRENGTH_MOVES, STRENGTH_MOVES_TITLE, STRENGTH_MOVES_LEDE, onHigherStart })`, ctx);
 
 // The app's own line icons, so the PDF and the screens share one set.
 const ICONS = (() => {
@@ -580,7 +580,7 @@ function dosagePage(flow, m) {
   const p = m.plan;
   flow.topic(p.medication.toUpperCase(), "Your dosage", "Your doctor may adjust this at your next review.");
   const d = G.splitDose(p.dose);
-  const facts = [G.cap(G.guideFreqPhrase(p.frequency)), m.phase && m.phase.weeks ? `Current duration: ${G.weeksText(m.phase.weeks)}` : "", p.quantity > 1 ? `Quantity dispensed: ${p.quantity}` : ""].filter(Boolean);
+  const facts = [G.onHigherStart(p) ? "Higher starting dose" : "", G.cap(G.guideFreqPhrase(p.frequency)), m.phase && m.phase.weeks ? `Current duration: ${G.weeksText(m.phase.weeks)}` : "", p.quantity > 1 ? `Quantity dispensed: ${p.quantity}` : ""].filter(Boolean);
   flow.card([kickerRow("Current dose", 6), {
     h: 36,
     draw(pg, x, y, w) {
@@ -590,7 +590,7 @@ function dosagePage(flow, m) {
     },
   }], C.card, 18);
 
-  const { ladder, cur, future } = G.doseLadder(m);
+  const { ladder, cur, future, start } = G.doseLadder(m);
   const tBody = m.std.titration ? cleanBody(m.std.titration.body) : "";
   const tLines = tBody.split("\n").map((l) => l.trim()).filter(Boolean);
   const bullets = G.bulletsOf(tBody);
@@ -609,9 +609,12 @@ function dosagePage(flow, m) {
         pg.line(x, y + 19, x + w, y + 19, { color: C.lineStrong, width: 0.6 });
       },
     }];
+    const first = start ? "Higher starting dose" : "Starting dose";
     ladder.forEach((dose, i) => {
-      const wk = weeksLabel(lineFor(dose)) || (i === ladder.length - 1 ? `${i * 4 + 1} onwards` : `${String(i * 4 + 1).padStart(2, "0")}–${String(i * 4 + 4).padStart(2, "0")}`);
-      const state = i === cur ? (i === 0 ? "Starting dose · current" : "Current dose") : i < cur ? (i === 0 ? "Starting dose" : "Earlier dose") : i === ladder.length - 1 ? "Maximum dose · only if prescribed" : "Future dose, only if prescribed";
+      if (i < start) return; // a step this patient never took
+      const n = i - start;
+      const wk = weeksLabel(lineFor(dose)) || (i === ladder.length - 1 ? `${n * 4 + 1} onwards` : `${String(n * 4 + 1).padStart(2, "0")}–${String(n * 4 + 4).padStart(2, "0")}`);
+      const state = i === cur ? (n === 0 ? `${first} · current` : "Current dose") : i < cur ? (n === 0 ? first : "Earlier dose") : i === ladder.length - 1 ? "Maximum dose · only if prescribed" : "Future dose, only if prescribed";
       rows.push({
         h: 25,
         draw(pg, x, y, w) {
@@ -930,25 +933,23 @@ function tipsRows(s, med) {
 
 // ── strength training ────────────────────────────────────────────────
 const GOLD = "#B58A3C";
-const FIGURE = { near: C.ink, arm: C.leaf, far: "#8DB0A3", prop: "#CDBB9F", gold: GOLD, halo: C.card };
-function figure(pg, x, y, s, pose) {
-  G.strengthShapes(pose).forEach((p) => {
-    if (p.at) pg.circle(x + p.at[0] * s, y + p.at[1] * s, p.r * s, { fill: FIGURE[p.c] });
-    else pg.icon(`<polyline points="${p.pts.map((a) => a.map((n) => n.toFixed(2)).join(",")).join(" ")}"/>`, x, y, 24 * s, { color: FIGURE[p.c], width: p.w });
-  });
+// The exercise pictures the guide page uses, read once.
+const MOVE_PICS = {};
+for (const x of G.STRENGTH_MOVES) {
+  try { MOVE_PICS[x.img] = fs.readFileSync(path.join(__dirname, "..", "public", "g", "strength", `${x.img}.png`)); } catch { /* words only */ }
 }
-function posePair(pg, m, x, y, w, h) {
+function movePicture(pg, m, pic, x, y, w, h) {
   pg.rect(x, y, w, h, { fill: C.card, radius: 10 });
-  const s = (h - 22) / 100, half = w / 2;
-  figure(pg, x + half / 2 - 57 * s - 2, y + 12 - (m.up || 0) * s, s, m.a);
-  figure(pg, x + half + half / 2 - 57 * s + 2, y + 12 - (m.up || 0) * s, s, m.b);
-  pg.icon(ICONS.arrowRight, x + half - 6, y + h / 2 - 6, 12, { color: GOLD, width: 2.2 });
+  if (!pic) return;
+  pg.image(pic, x, y, w, h, { clip: { x, y, w, h, radius: 10 } });
+  pg.icon(ICONS.arrowRight, x + w * m.mid - 6, y + h / 2 - 6, 12, { color: GOLD, width: 2.2 });
 }
-function moveCell(m, w, figH) {
+function moveCell(m, w, pic) {
+  const figH = w * (320 / 740);
   const how = wrap(runsOf(m.how), w, 8.6);
   const opt = wrap(runsOf(`**Easier:** ${m.easier}. **Harder:** ${m.harder}.`), w, 7.8);
   return { h: figH + 32 + how.length * 12 + 3 + opt.length * 11, draw(pg, x, y) {
-    posePair(pg, m, x, y, w, figH);
+    movePicture(pg, m, pic, x, y, w, figH);
     let yy = y + figH + 15;
     pg.text(m.name, x, yy, { size: 11, bold: true, color: C.ink });
     const rw = textWidth(m.reps, true, 8.6);
@@ -960,28 +961,27 @@ function moveCell(m, w, figH) {
     opt.forEach((l, i) => drawLine(pg, l, x, yy + i * 11, 7.8, C.muted));
   } };
 }
-function movesGrid(moves, figH, rowGap) {
+function movesGrid(moves, pics, rowGap) {
   const g = 20, w = (CW - g) / 2, rows = [];
   for (let i = 0; i < moves.length; i += 2) {
-    const l = moveCell(moves[i], w, figH), r = moves[i + 1] && moveCell(moves[i + 1], w, figH);
+    const l = moveCell(moves[i], w, pics[moves[i].img]), r = moves[i + 1] && moveCell(moves[i + 1], w, pics[moves[i + 1].img]);
     if (i) rows.push(gap(rowGap));
     rows.push({ h: Math.max(l.h, r ? r.h : 0), draw(pg, x, y) { l.draw(pg, x, y); if (r) r.draw(pg, x + w + g, y); } });
   }
   return rows;
 }
-// What the weight you lose is made of, with and without strength work.
-function lossRow() {
+// How much muscle is kept, with and without strength work.
+function keepRow() {
   return { h: 101, draw(pg, x, y, w) {
-    G.STRENGTH_LOSS.forEach(([t, f], i) => {
-      const yy = y + i * 47;
+    G.STRENGTH_KEEP.forEach(([t, kept], i) => {
+      const yy = y + i * 47, kw = w * kept;
       pg.text(t, x, yy + 8, { size: 8.8, color: C.ink });
-      const fw = w * f;
-      pg.rect(x, yy + 14, fw - 1.5, 22, { fill: "#E3CFA6", radius: [6, 0, 0, 6] });
-      pg.rect(x + fw + 1.5, yy + 14, w - fw - 1.5, 22, { fill: C.ink, radius: [0, 6, 6, 0] });
-      pg.text("Fat", x + 10, yy + 28.5, { size: 8.8, color: C.ink });
-      pg.text("Muscle", x + fw + 10, yy + 28.5, { size: 8.8, color: C.ivory });
+      pg.rect(x, yy + 14, kw - 1.5, 22, { fill: C.ink, radius: [6, 0, 0, 6] });
+      pg.rect(x + kw + 1.5, yy + 14, w - kw - 1.5, 22, { fill: "#E9D9BC", radius: [0, 6, 6, 0] });
+      pg.text("Muscle you keep", x + 10, yy + 28.5, { size: 8.8, color: C.ivory });
+      if (kept < 0.8) pg.text("Lost", x + kw + 10, yy + 28.5, { size: 8.8, color: C.ink });
     });
-    pg.text(G.STRENGTH_LOSS_NOTE, x, y + 98, { size: 7.6, color: C.muted });
+    pg.text(G.STRENGTH_KEEP_NOTE, x, y + 98, { size: 7.6, color: C.muted });
   } };
 }
 function weekRow() {
@@ -1002,10 +1002,10 @@ const setsRow = () => ({ h: 66, draw(pg, x, y, w) {
   G.STRENGTH_SETS.forEach(([n, l, t], i) => { const cx = x + i * (cw + g); pg.text(n, cx, y + 18, { size: 20, color: C.ink }); pg.text(l, cx + textWidth(n, false, 20) + 6, y + 18, { size: 9, color: C.muted });
     wrap(runsOf(t), cw, 8.4).forEach((ln, k) => drawLine(pg, ln, cx, y + 34 + k * 11.5, 8.4, C.text)); });
 } });
-function strengthPages(flow) {
+function strengthPages(flow, pics) {
   flow.topic("Food & everyday habits", G.STRENGTH_TITLE, G.STRENGTH_LEDE);
-  flow.section("What the weight you lose is made of", 0);
-  flow.place([lossRow()]);
+  flow.section(G.STRENGTH_KEEP_TITLE, 0);
+  flow.place([keepRow()]);
   flow.gap(16);
   const rw = CW / 2 - 12;
   const cell = ([t, b]) => [...textRows(t, rw, { size: 10, bold: true, color: C.ink, lead: 15 }), ...textRows(b, rw, { size: 8.6, lead: 12.5 })];
@@ -1021,7 +1021,7 @@ function strengthPages(flow) {
   flow.gap(8);
   flow.card([...headingRows("Stay safe", IN, { size: 11, after: 4 }), ...listRows([...G.STRENGTH_SAFETY], IN, { size: 8.6, itemGap: 5 })], C.card, 0);
   flow.topic("Food & everyday habits", G.STRENGTH_MOVES_TITLE, G.STRENGTH_MOVES_LEDE);
-  flow.place(movesGrid(G.STRENGTH_MOVES, 98, 15));
+  flow.place(movesGrid(G.STRENGTH_MOVES, pics, 14));
 }
 
 function rhythmPage(flow, models, imgs) {
@@ -1233,7 +1233,11 @@ function guidePdf({ patient, clinic, plans, visit }, { logo, photo } = {}) {
   welcomePage(flow, models, imgs);
   if (dm.diet) { platePage(flow, dm.diet); mealsPage(flow, dm, imgs); }
   const strength = G.showsStrength(dm);
-  if (strength) strengthPages(flow);
+  if (strength) {
+    const pics = {};
+    for (const x of G.STRENGTH_MOVES) pics[x.img] = MOVE_PICS[x.img] ? doc.loadPng(MOVE_PICS[x.img]) : null;
+    strengthPages(flow, pics);
+  }
   rhythmPage(flow, models, imgs);
   chapters.push({ label: `General guide: food${strength ? ", strength training" : ""} & everyday habits`, start: foodStart, end: flow.pageNo });
   const fuStart = flow.pageNo + 1;

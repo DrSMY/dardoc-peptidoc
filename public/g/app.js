@@ -305,9 +305,9 @@ function medicationPanel(m) {
   const st = stepsFrom(m);
   const docText = st.fromDoctor ? "" : doctorInstructions(m);
   const many = st.steps.length > 4;
-  const label = [`Current prescription`, m.phase && m.phase.weeks ? weeksText(m.phase.weeks) : ""].filter(Boolean).join(" · ");
+  const label = [`Current prescription`, m.phase && m.phase.weeks ? weeksText(m.phase.weeks) : "", onHigherStart(p) ? "Higher starting dose" : ""].filter(Boolean).join(" · ");
   const about = m.std.about ? prose(m.std.about.body) : m.info.howItWorks ? `<p>${esc(m.info.howItWorks)}</p>` : "";
-  const { ladder, cur, future } = doseLadder(m);
+  const { ladder, cur, future, start } = doseLadder(m);
   const more = [m.std.titration, ...m.std.more].filter(Boolean);
   return `
     ${pageHead("Your medication", `How to take your current ${noun}, and what the dose strengths in your program mean.`)}
@@ -330,7 +330,7 @@ function medicationPanel(m) {
       ${ladder.length ? `
         <h3 class="gp-sub">Approved dose strengths</h3>
         <ol class="gp-ladder" data-anim="ladder">${ladder.map((dose, i) => `
-          <li class="${i === cur ? "on" : i < cur ? "past" : ""}" style="--i:${i}">${esc(dose)}${i === cur ? " · current" : ""}</li>`).join("")}</ol>
+          <li class="${i === cur ? "on" : i < cur ? "past" : ""}" style="--i:${i}">${esc(dose)}${start && i === start ? " · higher starting dose" : ""}${i === cur ? " · current" : ""}</li>`).join("")}</ol>
         <p class="gp-small">Your doctor may adjust this at your next review.</p>` : ""}
       ${m.info.videoLink ? `<a class="gp-link gp-video" href="${esc(m.info.videoLink)}" target="_blank" rel="noopener">Watch how ${esc(p.medication)} works and how to take it ${ARROW}</a>` : ""}
     </article>` : ""}
@@ -475,11 +475,6 @@ function foodPanel(m) {
 }
 
 // Strength training, for weight-loss patients (see strength.js).
-function strengthFigure(pose, up) {
-  return `<svg viewBox="0 -4 120 104" aria-hidden="true"><g transform="translate(0 ${-(up || 0)})">${strengthShapes(pose).map((p) => (p.at
-    ? `<circle class="gp-fig-dot gp-fig-${p.c}" cx="${p.at[0]}" cy="${p.at[1]}" r="${p.r}"/>`
-    : `<polyline class="gp-fig-${p.c}" stroke-width="${p.w}" points="${p.pts.map((a) => a.map((n) => n.toFixed(1)).join(",")).join(" ")}"/>`)).join("")}</g></svg>`;
-}
 function strengthSection(m) {
   if (!showsStrength(m)) return "";
   const glyph = (paths, cls) => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
@@ -489,10 +484,10 @@ function strengthSection(m) {
       <p class="gp-measure gp-st-lede">${esc(STRENGTH_LEDE)}</p>
       <div class="gp-grid2">
         <article class="gp-card gp-span2">
-          <h2>What the weight you lose is made of</h2>
-          ${STRENGTH_LOSS.map(([t, fat]) => `<p class="gp-st-barlabel">${esc(t)}</p>
-          <div class="gp-st-bar"><span style="flex:${fat}">Fat</span><span style="flex:${(1 - fat).toFixed(2)}">Muscle</span></div>`).join("")}
-          <p class="gp-small">${esc(STRENGTH_LOSS_NOTE)}</p>
+          <h2>${esc(STRENGTH_KEEP_TITLE)}</h2>
+          ${STRENGTH_KEEP.map(([t, kept]) => `<p class="gp-st-barlabel">${esc(t)}</p>
+          <div class="gp-st-bar"><span style="flex:${kept}">Muscle you keep</span><span style="flex:${(1 - kept).toFixed(2)}">${kept < 0.8 ? "Lost" : ""}</span></div>`).join("")}
+          <p class="gp-small">${esc(STRENGTH_KEEP_NOTE)}</p>
           <ul class="gp-foods">${STRENGTH_REASONS.map(([t, b]) => `<li><b>${esc(t)}</b><p>${esc(b)}</p></li>`).join("")}</ul>
         </article>
         <article class="gp-card gp-span2">
@@ -507,7 +502,7 @@ function strengthSection(m) {
           <p class="gp-measure">${esc(STRENGTH_MOVES_LEDE)}</p>
           <ul class="gp-st-moves">${STRENGTH_MOVES.map((x) => `
             <li>
-              <div class="gp-st-pic" role="img" aria-label="${esc(x.name)}: start and finish positions">${strengthFigure(x.a, x.up)}${glyph('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', "gp-st-arrow")}${strengthFigure(x.b, x.up)}</div>
+              <div class="gp-st-pic"><img src="/g/strength/${x.img}.png?v=docare90" width="740" height="320" loading="lazy" decoding="async" alt="${esc(x.name)}: start position on the left, finish on the right">${glyph('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', "gp-st-arrow").replace("<svg", `<svg style="left:${x.mid * 100}%"`)}</div>
               <div class="gp-st-name"><h3>${esc(x.name)}</h3><b>${esc(x.reps)}</b></div>
               <p class="gp-st-works">${esc(x.works)}</p>
               <p>${esc(x.how)}</p>

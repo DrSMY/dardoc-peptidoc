@@ -4713,17 +4713,17 @@ function wizStepProgram() {
       det.innerHTML = `
       <hr class="divider">
       <div class="form-grid">
-        <div class="field"><label for="g-dose">Starting dose</label><select class="input" id="g-dose">${doses.map((dd) => `<option ${d.dose === dd ? "selected" : ""}>${dd}</option>`).join("")}</select></div>
+        <div class="field"><label for="g-dose">Starting dose</label><select class="input" id="g-dose">${doses.map((dd) => `<option value="${esc(dd)}" ${d.dose === dd ? "selected" : ""}>${esc(dd)}${startsHigher(d.medication, dd) ? " (higher starting dose)" : ""}</option>`).join("")}</select></div>
         <div class="field"><label for="g-qty">Quantity (pens/units)</label><input class="input" id="g-qty" type="number" min="1" step="1" value="${esc(d.quantity || 1)}"></div>
       </div>
       ${phasesEditor()}`;
       det.querySelector("#g-dose").addEventListener("change", (e) => {
         d.dose = e.target.value;
-        d.phases = suggestTitration(doses, d.dose, d.template.config.titration);
+        d.phases = startPhases(d);
         wizStepProgram();
       });
       det.querySelector("#g-qty").addEventListener("input", (e) => { d.quantity = Number(e.target.value) || 1; });
-      if (!d.phases.length) d.phases = suggestTitration(doses, d.dose, d.template.config.titration);
+      if (!d.phases.length) d.phases = startPhases(d);
       det.querySelector("#phases-box").outerHTML = phasesRows();
       wirePhases(det);
     }
@@ -5097,6 +5097,18 @@ function suggestTitration(ladder, start, schedule) {
   }
   const i = ladder.indexOf(start);
   return [{ label: "Starting phase", dose: ladder[i >= 0 ? i : 0] ?? start, weeks: 4, note: "1-month starting supply — review and adjust at follow-up" }];
+}
+
+// In a consultation, a first-time patient put on Wegovy 0.5mg is on a higher
+// starting dose; one who has used this kind of medication before is not.
+function startsHigher(medication, dose) {
+  const intake = (S.wizard && S.wizard.patient && S.wizard.patient.intake) || {};
+  return intake.previous_glp1 !== "Yes" && isHigherStart(medication, dose);
+}
+function startPhases(d) {
+  const phases = suggestTitration(d.template.config.doses, d.dose, d.template.config.titration);
+  if (startsHigher(d.medication, d.dose)) phases[0].label = "Higher starting dose";
+  return phases;
 }
 
 function phasesEditor() {

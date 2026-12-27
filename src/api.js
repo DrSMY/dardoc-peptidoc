@@ -230,6 +230,23 @@ function guideInfoFor(category, medication) {
   };
 }
 
+// { dose, usual } when this program began at the medication's higher starting
+// dose, else null. Someone who has used this kind of medication before, or had
+// an earlier program, stepped up to that dose rather than starting on it.
+const sameDose = (a, b) => String(a || "").replace(/\s+/g, "").toLowerCase() === String(b || "").replace(/\s+/g, "").toLowerCase();
+function higherStartOf(row) {
+  const cfg = row.category === "glp1" && presets.GLP1_MEDICATIONS[row.medication];
+  if (!cfg || !cfg.higherStart) return null;
+  const refill = db.prepare("SELECT prior_dose, prior_medication FROM refill_requests WHERE plan_id = ? AND status = 'approved' AND COALESCE(prior_dose, '') <> '' ORDER BY id LIMIT 1").get(row.id);
+  if (refill && refill.prior_medication && refill.prior_medication !== row.medication) return null;
+  if (!sameDose(refill ? refill.prior_dose : row.dose, cfg.higherStart)) return null;
+  if (db.prepare("SELECT 1 FROM plans WHERE patient_id = ? AND category = 'glp1' AND id < ? AND COALESCE(dose, '') <> ''").get(row.patient_id, row.id)) return null;
+  const patient = db.prepare("SELECT intake_json FROM patients WHERE id = ?").get(row.patient_id);
+  let intake = {};
+  try { intake = JSON.parse((patient && patient.intake_json) || "{}"); } catch { /* none */ }
+  return intake.previous_glp1 === "Yes" ? null : { dose: cfg.higherStart, usual: cfg.doses[0] };
+}
+
 function parsePlan(row) {
   if (!row) return null;
   const safe = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
@@ -242,6 +259,7 @@ function parsePlan(row) {
     labTests: safe(row.lab_tests_json || "[]", []),
     suppList: safe(row.supplements_json || "[]", []),
     doseOptions: doseOptionsFor(row.category, row.medication),
+    higherStart: higherStartOf(row),
     guideInfo: guideInfoFor(row.category, row.medication),
     phases_json: undefined,
     diet_json: undefined,
@@ -1537,7 +1555,7 @@ function sharedPlan(row) {
     route: p.route, frequency: p.frequency, phases: p.phases, instructions: p.instructions, warnings: p.warnings,
     diet: p.diet, blood_test: p.blood_test, supplements: p.supplements, labTests: p.labTests, suppList: p.suppList,
     next_followup: p.next_followup, created_at: p.created_at, updated_at: p.updated_at, status: p.status,
-    signedBy: p.signedBy, revisedBy: p.revisedBy, doseOptions: p.doseOptions, guideInfo: p.guideInfo,
+    signedBy: p.signedBy, revisedBy: p.revisedBy, doseOptions: p.doseOptions, higherStart: p.higherStart, guideInfo: p.guideInfo,
     needs_refill: !!p.needs_refill,
   };
 }
@@ -2049,7 +2067,7 @@ function formFlags(form, a) {
   if (a.prevUse === "No") {
     for (const m of meds.filter((x) => x.category === "glp1")) {
       const ladder = doseOptionsFor(m.category, m.medication);
-      if (ladder.length && m.dose && m.dose !== ladder[0]) review(`First time on this type of medication, but purchased ${m.medication} ${m.dose}. The starting dose is ${ladder[0]}`);
+      if (ladder.length && m.dose && m.dose !== ladder[0]) review(`First time on this type of medication, but purchased ${m.medication} ${m.dose}${sameDose(m.dose, (presets.GLP1_MEDICATIONS[m.medication] || {}).higherStart) ? ", a higher starting dose. The usual" : ". The"} starting dose is ${ladder[0]}`);
     }
   }
   if (hasGlp1) {

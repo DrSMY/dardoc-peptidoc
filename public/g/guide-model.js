@@ -97,7 +97,7 @@ function planModel(plan, patient, clinic) {
   const isGlp1 = plan.category === "glp1";
   const d0 = plan.diet || {};
   const content = typeof guideContentFor === "function" ? guideContentFor(plan.medication, plan.route) : null;
-  const std = sortSections(sectionsForPatient(content ? content.sections : [], patient), isGlp1);
+  const std = sortSections(sectionsForStart(sectionsForPatient(content ? content.sections : [], patient), plan), isGlp1);
   if (plan.category === "peptide" && typeof PEPTIDE_GENERAL_GUIDE !== "undefined") std.more.push(...sectionsForPatient(PEPTIDE_GENERAL_GUIDE, patient));
   return {
     kind: "plan", plan, patient, clinic, signer, isGlp1, std,
@@ -260,7 +260,9 @@ function doseLadder(m) {
     line: lineFor(dose),
     note: `Your doctor moves you to ${dose} at a review, and only if your current dose is well tolerated. Keep taking ${p.dose || "your current dose"} until then.`,
   }));
-  return { ladder, cur, future };
+  // Where this patient began: past the first step on a higher starting dose.
+  const start = p.higherStart ? Math.max(0, ladder.indexOf(p.higherStart.dose)) : 0;
+  return { ladder, cur, future, start };
 }
 
 // Plate portions as the doctor wrote them, with the share of the circle each

@@ -228,7 +228,7 @@ const MAX_LABS = 12;
   // A first-timer who bought a dose above the starting dose should hear that now.
   const aboveStart = meds.filter((m) => m.category === "glp1" && m.startingDose && m.dose && m.dose !== m.startingDose);
   const firstTimeNote = aboveStart.length
-    ? rrNote(`Treatment with ${esc(aboveStart[0].medication)} usually starts at ${esc(aboveStart[0].startingDose)}, and yours is ${esc(aboveStart[0].dose)}. Please wait for your doctor to confirm your starting dose before your first injection.`, "soft")
+    ? rrNote(`Treatment with ${esc(aboveStart[0].medication)} usually starts at ${esc(aboveStart[0].startingDose)}, and yours is ${esc(aboveStart[0].dose)}${isHigherStart(aboveStart[0].medication, aboveStart[0].dose) ? ", a higher starting dose" : ""}. Please wait for your doctor to confirm your starting dose before your first injection.`, "soft")
     : rrNote("Thank you. Your doctor will explain how to take your first dose.");
   sections.push(rrSection(++step, "Have you used a GLP-1 or peptide medication before?", "It tells your doctor whether your dose is the right place to start.", `
     <fieldset class="rr-group">

@@ -379,6 +379,10 @@ function toast(msg, type = "ok", action) {
 }
 
 // ── formatting ───────────────────────────────────────────────────
+// Doses some patients begin on instead of the usual first step.
+const HIGHER_START = { Wegovy: "0.5mg" };
+const isHigherStart = (medication, dose) => !!dose && HIGHER_START[medication] === String(dose).replace(/\s+/g, "");
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }

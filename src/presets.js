@@ -9,6 +9,9 @@ const GLP1_MEDICATIONS = {
     generic: "semaglutide", route: "injection", frequency: "weekly", halfLifeHours: 168,
     doses: ["0.25mg", "0.5mg", "1mg", "1.7mg", "2.4mg"],
     administration: "Subcutaneous injection once weekly in the abdomen, thigh, or upper arm. Rotate injection sites.",
+    // Some patients begin here instead of at 0.25mg ("higher starting dose").
+    // HIGHER_START in public/shared.js names it for the screens.
+    higherStart: "0.5mg",
     titration: [
       { dose: "0.25mg", weeks: 4, note: "Starting dose" },
       { dose: "0.5mg", weeks: 4, note: "First escalation" },

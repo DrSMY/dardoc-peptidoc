@@ -390,8 +390,8 @@ details[open] > summary .gp-plus::after { transform: rotate(0deg); }
 /* strength training */
 .gp-card .gp-st-barlabel { margin: 0 0 8px; font-size: 15.5px; color: var(--g-ink); }
 .gp-st-bar { display: flex; gap: 3px; height: 40px; margin-bottom: 20px; border-radius: 10px; overflow: hidden; }
-.gp-st-bar span { min-width: 0; display: flex; align-items: center; padding: 0 14px; background: #E3CFA6; color: var(--g-ink); font-size: 15px; font-weight: 500; }
-.gp-st-bar span + span { padding: 0 10px; min-width: 74px; background: var(--g-ink); color: #F5EBDD; }
+.gp-st-bar span { min-width: 0; display: flex; align-items: center; padding: 0 14px; background: var(--g-ink); color: #F5EBDD; font-size: 15px; font-weight: 500; white-space: nowrap; }
+.gp-st-bar span + span { padding: 0 10px; background: #E9D9BC; color: var(--g-ink); }
 .gp-card .gp-st-bar + .gp-small { margin-top: 0; }
 .gp-st-num b { margin-right: 4px; }
 .gp-st-lede { margin: 0 0 22px; font-size: 17px; line-height: 1.6; color: var(--g-muted); }
@@ -412,13 +412,9 @@ details[open] > summary .gp-plus::after { transform: rotate(0deg); }
 .gp-st-num b { font-size: 34px; line-height: 1.1; font-weight: 500; letter-spacing: -.035em; color: var(--g-ink); font-variant-numeric: tabular-nums; }
 .gp-card .gp-st-level { margin-top: 20px; }
 .gp-st-moves { margin: 26px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 34px 28px; }
-.gp-st-pic { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); gap: 6px; align-items: center; padding: 14px 10px; border-radius: 14px; background: #F6EDDF; }
-.gp-st-pic > svg:not(.gp-st-arrow) { display: block; width: 100%; height: auto; overflow: visible; }
-.gp-st-pic polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.gp-st-pic .gp-st-arrow { width: 20px; height: 20px; color: #96702A; stroke-width: 2.2; }
-.gp-fig-near { stroke: #00382F; } .gp-fig-arm { stroke: #1E6557; } .gp-fig-far { stroke: #8DB0A3; }
-.gp-fig-prop { stroke: #CDBB9F; } .gp-fig-gold { stroke: #B58A3C; } .gp-fig-halo { stroke: #F6EDDF; }
-.gp-fig-dot { fill: #00382F; stroke: none; }
+.gp-st-pic { position: relative; border-radius: 14px; background: #F6EDDF; overflow: hidden; }
+.gp-st-pic img { display: block; width: 100%; height: auto; }
+.gp-st-pic .gp-st-arrow { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; color: #96702A; stroke-width: 2.2; }
 .gp-st-name { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 14px; }
 .gp-card .gp-st-name h3 { margin: 0; font-size: 18px; }
 .gp-st-name b { font-size: 15px; font-weight: 600; color: var(--g-emerald); white-space: nowrap; }

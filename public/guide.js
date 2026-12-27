@@ -53,6 +53,31 @@ function sectionsForPatient(sections, patient) {
   return sections.map((s) => ({ ...s, body: withoutPregnancy(s.body) })).filter((s) => s.body.trim());
 }
 
+// On the higher starting dose their program began with. The server works out
+// plan.higherStart from the patient's history; once they move to another dose
+// it only describes how they began.
+const onHigherStart = (plan) => !!plan.higherStart && plan.dose === plan.higherStart.dose;
+
+// The master document's schedule rewritten for that patient: it begins at
+// their dose, so the usual first step goes and the weeks move up to match.
+function sectionsForStart(sections, plan) {
+  const hs = plan.higherStart;
+  if (!hs) return sections;
+  const spaced = (d) => String(d).replace(/([\d.]+)\s*/, "$1 ");
+  return sections.map((s) => {
+    if (!/TITRATION|DOSING/i.test(s.head)) return s;
+    const lines = s.body.split("\n");
+    const at = lines.findIndex((l) => /^•/.test(l) && l.includes(`: ${spaced(hs.usual)}`));
+    if (at < 0) return s;
+    lines.splice(at, 1, null);
+    const body = lines.filter((l) => l !== null).map((l) => (/^• Weeks? \d/.test(l)
+      ? l.replace(/^(• Weeks? )(\d+)(?:–(\d+))?/, (_, w, a, b) => `${w}${a - 4}${b ? `–${b - 4}` : ""}`)
+        .replace(new RegExp(`: ${spaced(hs.dose).replace(".", "\\.")}$`), `: ${spaced(hs.dose)} (your higher starting dose)`)
+      : l)).join("\n");
+    return { ...s, body: `Your doctor started you on ${spaced(hs.dose)}, a higher starting dose. The usual starting dose is ${spaced(hs.usual)}.\n\n${body}` };
+  });
+}
+
 // The standard DarDoc guide windows for this medication+route (from
 // public/patient-guides.js, generated off the master guides document).
 // Skipped silently when the page didn't load the content or the
@@ -67,7 +92,7 @@ function standardGuideSections(plan, patient) {
   // GLP-1 guides carry the patient's own nutrition plan (dietPlanHTML), which
   // replaces the generic nutrition window from the master document.
   const sections = sectionsForPatient(plan.category === "glp1" ? content.sections.filter((s) => !/^NUTRITION/i.test(s.head)) : content.sections, patient);
-  const windows = sections.map((s, i) => accordion(s.emoji || "•", s.head, `<div class="g-prose">${guideProse(s.body)}</div>`, i === 0)).join("");
+  const windows = sectionsForStart(sections, plan).map((s, i) => accordion(s.emoji || "•", s.head, `<div class="g-prose">${guideProse(s.body)}</div>`, i === 0)).join("");
   const general = plan.category === "peptide" && typeof PEPTIDE_GENERAL_GUIDE !== "undefined" && PEPTIDE_GENERAL_GUIDE.length
     ? accordion("ℹ️", PEPTIDE_GENERAL_GUIDE[0].head, `<div class="g-prose">${guideProse(PEPTIDE_GENERAL_GUIDE[0].body)}</div>`, false) : "";
   return `
@@ -492,7 +517,7 @@ function buildGuide(plan, patient, doctorName, opts) {
     doseNoteLines.push(`This is your current dose for ${esc(String(currentPhase.weeks))} week${currentPhase.weeks == 1 ? "" : "s"}.`);
   }
   if (doseOptions.length) {
-    doseNoteLines.push(`Approved doses for ${esc(plan.medication)}: ${doseOptions.map(esc).join(" → ")}. Your current dose is <strong>${esc(plan.dose || "—")}</strong>.`);
+    doseNoteLines.push(`Approved doses for ${esc(plan.medication)}: ${doseOptions.map(esc).join(" → ")}. Your current dose is <strong>${esc(plan.dose || "—")}</strong>${onHigherStart(plan) ? ", a higher starting dose" : ""}.`);
   }
   if (doseNoteLines.length) doseNoteLines.push("Your doctor may adjust this at your next review.");
   const doseNoteHtml = doseNoteLines.length ? `
@@ -720,7 +745,7 @@ function buildGuideText(plan, patient, doctorName, opts) {
 
   section("📋", "YOUR CURRENT TREATMENT");
   push(`Medication: ${plan.medication}`);
-  if (plan.dose) push(`Dose: ${plan.dose}`);
+  if (plan.dose) push(`Dose: ${plan.dose}${onHigherStart(plan) ? " (higher starting dose)" : ""}`);
   push(`How to take: ${routeLabel}${plan.frequency ? `, ${guideFreqPhrase(plan.frequency)}` : ""}`);
   if (currentPhase && currentPhase.weeks) push(`Current duration: ${currentPhase.weeks} week${currentPhase.weeks == 1 ? "" : "s"}`);
   push();
@@ -1136,7 +1161,7 @@ function doseChoiceCopy(plan) {
         : "You're already on the highest approved dose. Your doctor can talk you through other ways to keep your progress going.",
     },
     decrease: {
-      title: "Lower my dose", sub: down ? `Previous step: ${down}` : onLadder ? "You're on the starting dose" : "",
+      title: "Lower my dose", sub: down ? `${onHigherStart(plan) ? "Usual starting dose" : "Previous step"}: ${down}` : onLadder ? "You're on the starting dose" : "",
       body: down || !onLadder
         ? "Stepping down can ease side effects while keeping you on treatment. Your doctor will make sure it still supports your goals."
         : "You're on the starting dose, so there isn't a lower one. Your doctor can suggest other ways to ease side effects.",
